@@ -47,6 +47,34 @@ namespace ePriTrackerBackend.Tests.Scraping
         }
 
         [Fact]
+        public void StrategySummary_MatchesLegacyCounters()
+        {
+            var metrics = new ScraperMetricsService();
+            for (int i = 0; i < 339; i++) metrics.RecordSuccess(FetchStrategyNames.HttpClient);
+            for (int i = 0; i < 24; i++) metrics.RecordSuccess(FetchStrategyNames.Playwright);
+            metrics.RecordFailure();
+            metrics.RecordFailure();
+
+            var summary = metrics.GetStrategySummary();
+
+            Assert.Equal(339, summary.HttpClientSuccess);
+            Assert.Equal(24, summary.PlaywrightSuccess);
+            Assert.Equal(2, summary.Failed);
+            Assert.Equal(365, summary.TotalRequests);
+            Assert.Equal(92.88, summary.HttpClientRate);
+            Assert.Equal(365, Snapshot(metrics).GetProperty("TotalRequests").GetInt32());
+        }
+
+        [Fact]
+        public void StrategySummary_Empty_RateIsZero()
+        {
+            var summary = new ScraperMetricsService().GetStrategySummary();
+
+            Assert.Equal(0, summary.TotalRequests);
+            Assert.Equal(0, summary.HttpClientRate);
+        }
+
+        [Fact]
         public async Task IsThreadSafe()
         {
             var metrics = new ScraperMetricsService();

@@ -65,25 +65,25 @@ namespace ePriTrackerBackend.Services
             }
         }
 
+        public FetchStrategySummary GetStrategySummary() => new()
+        {
+            HttpClientSuccess = _successCounts.GetValueOrDefault(FetchStrategyNames.HttpClient),
+            PlaywrightSuccess = _successCounts.GetValueOrDefault(FetchStrategyNames.Playwright),
+            Failed = Volatile.Read(ref _failedCount)
+        };
+
         public object GetMetrics()
         {
-            int httpClientCount = _successCounts.GetValueOrDefault(FetchStrategyNames.HttpClient);
-            int playwrightCount = _successCounts.GetValueOrDefault(FetchStrategyNames.Playwright);
-            int total = httpClientCount + playwrightCount + _failedCount;
-
-            // Tính toán tỷ lệ phần trăm tự động
-            string optimizationRate = total > 0
-                ? $"{Math.Round((double)httpClientCount / total * 100, 2)}%"
-                : "0%";
+            var summary = GetStrategySummary();
 
             // Giữ nguyên shape JSON cũ của /api/admin/metrics/scraper
             return new
             {
-                TotalRequests = total,
-                HttpClientSuccess = httpClientCount,
-                PlaywrightSuccess = playwrightCount,
-                Failed = _failedCount,
-                HttpClientOptimizationRate = optimizationRate
+                TotalRequests = summary.TotalRequests,
+                HttpClientSuccess = summary.HttpClientSuccess,
+                PlaywrightSuccess = summary.PlaywrightSuccess,
+                Failed = summary.Failed,
+                HttpClientOptimizationRate = summary.TotalRequests > 0 ? $"{summary.HttpClientRate}%" : "0%"
             };
         }
 
