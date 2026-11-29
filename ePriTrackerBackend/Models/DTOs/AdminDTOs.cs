@@ -11,6 +11,10 @@ namespace ePriTrackerBackend.Models.DTOs
         public DateTimeOffset MetricsSince { get; set; }
 
         public List<PlatformMonitoringDTO> Platforms { get; set; } = new();
+
+        /// <summary>Hybrid Scraping: số request xong bằng HttpClient / phải dùng Playwright / thất bại (cùng số với /api/admin/metrics/scraper).</summary>
+        public FetchStrategySummary FetchStrategies { get; set; }
+
         public List<RecurringJobStatusDTO> Jobs { get; set; } = new();
         public JobCountsDTO JobCounts { get; set; }
 

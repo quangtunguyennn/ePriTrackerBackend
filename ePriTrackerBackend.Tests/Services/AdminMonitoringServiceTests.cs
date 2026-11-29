@@ -79,6 +79,22 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Fact]
+        public async Task IncludesFetchStrategySummary()
+        {
+            _metrics.RecordSuccess(FetchStrategyNames.HttpClient);
+            _metrics.RecordSuccess(FetchStrategyNames.HttpClient);
+            _metrics.RecordSuccess(FetchStrategyNames.Playwright);
+            _metrics.RecordFailure();
+
+            var summary = (await Create().GetMonitoringAsync()).FetchStrategies;
+
+            Assert.Equal(2, summary.HttpClientSuccess);
+            Assert.Equal(1, summary.PlaywrightSuccess);
+            Assert.Equal(1, summary.Failed);
+            Assert.Equal(50, summary.HttpClientRate);
+        }
+
+        [Fact]
         public async Task Stale_UsesLastSuccessfulCrawl_NotLastPriceChange()
         {
             var user = _db.AddUser("u@test.vn");

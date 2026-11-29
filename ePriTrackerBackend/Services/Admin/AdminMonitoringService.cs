@@ -76,6 +76,7 @@ namespace ePriTrackerBackend.Services.Admin
                 GeneratedAt = now,
                 MetricsSince = snapshot.StartedAt,
                 RecentErrors = snapshot.RecentErrors.ToList(),
+                FetchStrategies = _metrics.GetStrategySummary(),
                 Platforms = platformNames.Select(name =>
                 {
                     var products = tracked.GetValueOrDefault(name) ?? new List<AdminProductRow>();

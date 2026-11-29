@@ -25,6 +25,12 @@ namespace ePriTrackerBackend.Scraping.Abstractions
     {
         object GetMetrics();
 
+        /// <summary>
+        /// Tổng số lần lấy dữ liệu thành công theo chiến lược tải (HttpClient / Playwright) và số lần thất bại –
+        /// cùng bộ đếm với <see cref="GetMetrics"/> (trang sản phẩm qua HybridFetcher + quét trang sự kiện Tiki).
+        /// </summary>
+        FetchStrategySummary GetStrategySummary();
+
         /// <summary>Số liệu theo sàn + loại thao tác và các lỗi gần nhất (chỉ trong bộ nhớ – mất khi khởi động lại server).</summary>
         ScraperMetricsSnapshot GetSnapshot();
     }
@@ -64,6 +70,18 @@ namespace ePriTrackerBackend.Scraping.Abstractions
         public string Target { get; init; }
 
         public string Error { get; init; }
+    }
+
+    /// <summary>Hybrid Scraping: bao nhiêu request xong bằng HttpClient, bao nhiêu phải dùng Playwright, bao nhiêu thất bại.</summary>
+    public sealed class FetchStrategySummary
+    {
+        public int HttpClientSuccess { get; init; }
+        public int PlaywrightSuccess { get; init; }
+        public int Failed { get; init; }
+        public int TotalRequests => HttpClientSuccess + PlaywrightSuccess + Failed;
+
+        /// <summary>% request xử lý xong bằng HttpClient (làm tròn 2 chữ số; 0 khi chưa có request).</summary>
+        public double HttpClientRate => TotalRequests > 0 ? Math.Round((double)HttpClientSuccess / TotalRequests * 100, 2) : 0;
     }
 
     public sealed class ScraperMetricsSnapshot
