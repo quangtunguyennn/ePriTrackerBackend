@@ -8,9 +8,11 @@ namespace ePriTrackerBackend.Repositories
     {
         /// <param name="asTracking">true khi cần sửa user rồi lưu (ví dụ hash lại mật khẩu).</param>
         Task<User> FindByEmailAsync(string email, bool asTracking = false);
+        Task<User> FindByIdAsync(Guid userId, bool asTracking = false);
+        Task<User> FindByGoogleSubjectAsync(string subject);
         Task<bool> EmailExistsAsync(string email);
         Task<List<string>> GetRoleNamesAsync(Guid userId);
-        Task<Role> FindRoleByNameAsync(string roleName);
+        Task<Role> FindRoleByNameAsync(string roleName, CancellationToken cancellationToken = default);
         Task AddAsync(User user);
         Task AddUserRoleAsync(UserRole userRole);
     }
@@ -27,10 +29,17 @@ namespace ePriTrackerBackend.Repositories
         public Task<User> FindByEmailAsync(string email, bool asTracking = false)
         {
             var query = asTracking ? _context.User : _context.User.AsNoTracking();
-            return query.FirstOrDefaultAsync(u => u.Email == email);
+            return query.FirstOrDefaultAsync(u => u.NormalizedEmail == email.Trim().ToLowerInvariant());
         }
 
-        public Task<bool> EmailExistsAsync(string email) => _context.User.AnyAsync(u => u.Email == email);
+        public Task<User> FindByGoogleSubjectAsync(string subject) => _context.User.AsNoTracking().FirstOrDefaultAsync(u => u.GoogleSubject == subject);
+        public Task<User> FindByIdAsync(Guid userId, bool asTracking = false)
+        {
+            var query = asTracking ? _context.User : _context.User.AsNoTracking();
+            return query.FirstOrDefaultAsync(u => u.UserId == userId);
+        }
+
+        public Task<bool> EmailExistsAsync(string email) => _context.User.AnyAsync(u => u.NormalizedEmail == email.Trim().ToLowerInvariant());
 
         public Task<List<string>> GetRoleNamesAsync(Guid userId)
         {
@@ -44,7 +53,11 @@ namespace ePriTrackerBackend.Repositories
                 .ToListAsync();
         }
 
-        public Task<Role> FindRoleByNameAsync(string roleName) => _context.Role.FirstOrDefaultAsync(r => r.RoleName == roleName);
+        public async Task<Role> FindRoleByNameAsync(string roleName, CancellationToken cancellationToken = default)
+        {
+            var matches = await _context.Role.Where(r => r.RoleName == roleName).ToListAsync(cancellationToken);
+            return matches.FirstOrDefault(r => string.Equals(r.RoleName, roleName, StringComparison.Ordinal));
+        }
 
         public async Task AddAsync(User user) => await _context.User.AddAsync(user);
 

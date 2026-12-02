@@ -31,7 +31,8 @@ namespace ePriTrackerBackend.Services.Auth
             var claims = new List<Claim>
             {
                 new Claim(ClaimTypes.NameIdentifier, user.UserId.ToString()),
-                new Claim(ClaimTypes.Name, user.Email)
+                new Claim(ClaimTypes.Name, user.Email),
+                new Claim(ActiveUserJwtValidation.CredentialVersionClaim, user.CredentialVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
             };
 
             // Thêm tất cả các role vào Claims để [Authorize(Roles = "...")] hoạt động chính xác

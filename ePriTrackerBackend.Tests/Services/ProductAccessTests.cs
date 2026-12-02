@@ -1,4 +1,7 @@
 ﻿using System.Security.Claims;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Encodings.Web;
 using ePriTrackerBackend.Controllers;
 using ePriTrackerBackend.Models.DTOs;
 using ePriTrackerBackend.Models.Entities;
@@ -8,9 +11,17 @@ using ePriTrackerBackend.Services.Products;
 using ePriTrackerBackend.Services.Suggestions;
 using ePriTrackerBackend.Services.YouTube;
 using ePriTrackerBackend.Tests.Helpers;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace ePriTrackerBackend.Tests.Services
 {
@@ -19,6 +30,24 @@ namespace ePriTrackerBackend.Tests.Services
     /// </summary>
     public class ProductAccessTests : IDisposable
     {
+        private sealed class TestAuth(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+            : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+        {
+            protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+            {
+                if (!Request.Headers.TryGetValue("Test-User", out var email))
+                    return Task.FromResult(AuthenticateResult.NoResult());
+
+                var claims = new[]
+                {
+                    new Claim(ClaimTypes.Name, email.ToString()),
+                    new Claim(ClaimTypes.Role, Request.Headers["Test-Role"].ToString())
+                };
+                var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
+                return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
+            }
+        }
+
         /// <summary>Không gọi YouTube thật trong test.</summary>
         private sealed class NoVideos : IYouTubeService
         {
@@ -58,6 +87,67 @@ namespace ePriTrackerBackend.Tests.Services
 
         public void Dispose() => _db.Dispose();
 
+        [Fact]
+        public async Task SearchList_UsesAuthenticatedUserAndReturnsExistingDto()
+        {
+            _product.ProductName = "Điện thoại";
+            await _db.Context.SaveChangesAsync();
+            var owner = ControllerFor("owner@test.vn", "User");
+            var stranger = ControllerFor("stranger@test.vn", "User");
+
+            var ownerResult = Assert.IsType<OkObjectResult>(await owner.GetAll("dien thoai"));
+            var item = Assert.Single(Assert.IsType<List<TrackedProductDTO>>(ownerResult.Value));
+            Assert.Equal(_product.ProductId, item.ProductId);
+            var strangerResult = Assert.IsType<OkObjectResult>(await stranger.GetAll("dien thoai"));
+            Assert.Empty(Assert.IsType<List<TrackedProductDTO>>(strangerResult.Value));
+
+            var anonymous = ControllerFor("", "User");
+            Assert.IsType<UnauthorizedResult>(await anonymous.GetAll("dien thoai"));
+        }
+
+        [Fact]
+        public async Task SearchList_HttpBindingAndAuthorization()
+        {
+            _product.ProductName = "Điện thoại";
+            await _db.Context.SaveChangesAsync();
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Services.AddSingleton<IProductTrackingService>(_tracking);
+            builder.Services.AddSingleton<ISuggestionService>(ControllerSuggestions());
+            builder.Services.AddSingleton<IYouTubeService>(new NoVideos());
+            builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuth>("test", _ => { });
+            builder.Services.AddAuthorization();
+            builder.Services.AddControllers().AddApplicationPart(typeof(ProductController).Assembly);
+            await using var app = builder.Build();
+            app.UseAuthentication();
+            app.UseAuthorization();
+            app.MapControllers();
+            await app.StartAsync();
+
+            using var client = new HttpClient { BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
+            const string url = "/api/product/all?search=dien%20thoai";
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(url)).StatusCode);
+            client.DefaultRequestHeaders.Add("Test-User", "owner@test.vn");
+            client.DefaultRequestHeaders.Add("Test-Role", "Admin");
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(url)).StatusCode);
+            client.DefaultRequestHeaders.Remove("Test-Role");
+            client.DefaultRequestHeaders.Add("Test-Role", "User");
+            var matches = await client.GetFromJsonAsync<List<TrackedProductDTO>>(url);
+            Assert.Equal(_product.ProductId, Assert.Single(matches!).ProductId);
+            Assert.Single((await client.GetFromJsonAsync<List<TrackedProductDTO>>("/api/product/all"))!);
+            var page = await client.GetFromJsonAsync<PagedTrackedProductsResponse>("/api/product/all/paged?page=1&pageSize=10");
+            Assert.Equal(1, page!.Total);
+            Assert.True(page.HasTrackedProducts);
+            Assert.Equal(_product.ProductId, Assert.Single(page.Items).ProductId);
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/product/all/paged?page=0")).StatusCode);
+            client.DefaultRequestHeaders.Remove("Test-User");
+            client.DefaultRequestHeaders.Add("Test-User", "stranger@test.vn");
+            Assert.Empty((await client.GetFromJsonAsync<List<TrackedProductDTO>>(url))!);
+            var strangerPage = await client.GetFromJsonAsync<PagedTrackedProductsResponse>("/api/product/all/paged");
+            Assert.False(strangerPage!.HasTrackedProducts);
+            Assert.Empty(strangerPage.Items);
+        }
+
         [Theory]
         [InlineData("owner@test.vn", false, true)]
         [InlineData("stranger@test.vn", false, false)]
@@ -70,11 +160,10 @@ namespace ePriTrackerBackend.Tests.Services
 
         private ProductController ControllerFor(string email, params string[] roles)
         {
-            var suggestions = new SuggestionService(new ProductRepository(_db.Context), new SuggestionRepository(_db.Context), _finder, new EfUnitOfWork(_db.Context), new SingleScraperResolver(new FakePlatformScraper()), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), NullLogger<SuggestionService>.Instance);
             var claims = new List<Claim> { new(ClaimTypes.Name, email) };
             claims.AddRange(roles.Select(r => new Claim(ClaimTypes.Role, r)));
 
-            return new ProductController(_tracking, suggestions, new NoVideos())
+            return new ProductController(_tracking, ControllerSuggestions(), new NoVideos())
             {
                 ControllerContext = new ControllerContext
                 {
@@ -82,6 +171,9 @@ namespace ePriTrackerBackend.Tests.Services
                 }
             };
         }
+
+        private SuggestionService ControllerSuggestions()
+            => new SuggestionService(new ProductRepository(_db.Context), new SuggestionRepository(_db.Context), _finder, new EfUnitOfWork(_db.Context), new SingleScraperResolver(new FakePlatformScraper()), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), NullLogger<SuggestionService>.Instance);
 
         [Fact]
         public async Task Stranger_Gets404_OnAllThreeEndpoints_AndNoScrapingHappens()

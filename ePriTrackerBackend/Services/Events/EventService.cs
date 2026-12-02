@@ -4,6 +4,7 @@ using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Models.Mappings;
 using ePriTrackerBackend.Repositories;
 using ePriTrackerBackend.Scraping.Abstractions;
+using ePriTrackerBackend.Services.Suggestions;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace ePriTrackerBackend.Services.Events
@@ -48,6 +49,8 @@ namespace ePriTrackerBackend.Services.Events
 
         /// <summary>Sự kiện đang hiển thị và chưa hết hạn. Đồng thời xoá hẳn sự kiện Admin đăng cũ hơn 14 ngày.</summary>
         Task<List<Event>> GetPublishedAsync();
+        /// <summary>Returns a currently public event, or null when it is hidden, expired, or missing.</summary>
+        Task<Event> GetPublishedByIdAsync(Guid eventId);
 
         /// <summary>
         /// Sản phẩm live của sự kiện: ưu tiên cache, chưa có thì cào ngay rồi cache. Người dùng chờ tối đa <see cref="EventService.UserWaitLimit"/>;
@@ -241,6 +244,18 @@ namespace ePriTrackerBackend.Services.Events
             return (await _events.GetPublishedNewestFirstAsync())
                 .Where(e => e.EndsAt == null || e.EndsAt > now)
                 .ToList();
+        }
+
+        public async Task<Event> GetPublishedByIdAsync(Guid eventId)
+        {
+            var evt = await _events.FindByIdAsync(eventId);
+            if (evt == null || !evt.IsPublished || (evt.EndsAt.HasValue && evt.EndsAt <= DateTimeOffset.UtcNow))
+                return null;
+
+            if (evt.Platform == AdminPlatform && evt.CreatedAt < DateTime.UtcNow - EventRetention)
+                return null;
+
+            return evt;
         }
 
         public async Task<LiveProductsResult> GetLiveProductsAsync(Guid eventId, bool allowScrape = true)

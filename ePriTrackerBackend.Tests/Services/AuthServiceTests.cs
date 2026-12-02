@@ -4,6 +4,7 @@ using ePriTrackerBackend.Models.DTOs;
 using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Repositories;
 using ePriTrackerBackend.Services.Auth;
+using ePriTrackerBackend.Services.Notification;
 using ePriTrackerBackend.Tests.Helpers;
 using Microsoft.Extensions.Configuration;
 
@@ -14,6 +15,8 @@ namespace ePriTrackerBackend.Tests.Services
         private readonly TestDb _db = new();
         private readonly PasswordService _passwords = new();
         private readonly AuthService _service;
+        private readonly EmailVerificationService _verification;
+        private readonly RecordingVerificationEmail _email = new();
 
         public AuthServiceTests()
         {
@@ -24,7 +27,8 @@ namespace ePriTrackerBackend.Tests.Services
                 ["JwtSettings:Audience"] = "ePriTrackerClient"
             }).Build();
 
-            _service = new AuthService(new UserRepository(_db.Context), _passwords, new JwtTokenService(config), new EfUnitOfWork(_db.Context));
+            _verification = new EmailVerificationService(_db.Context, _email, config);
+            _service = new AuthService(new UserRepository(_db.Context), _passwords, new JwtTokenService(config), new EfUnitOfWork(_db.Context), _verification);
         }
 
         public void Dispose() => _db.Dispose();
@@ -46,6 +50,8 @@ namespace ePriTrackerBackend.Tests.Services
 
             using var fresh = _db.Fresh();
             var user = fresh.User.Single(u => u.Email == "a@test.vn");
+            Assert.False(user.EmailVerified);
+            Assert.NotNull(_email.Code);
             Assert.NotEqual("Secret@123", user.Password);
             Assert.Equal(PasswordCheckResult.Success, _passwords.Verify(user, "Secret@123"));
             Assert.Equal("User", fresh.UserRole.Where(ur => ur.UserId == user.UserId).Join(fresh.Role, ur => ur.RoleId, r => r.RoleId, (ur, r) => r.RoleName).Single());
@@ -60,10 +66,35 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Fact]
+        public async Task Register_EmailAlreadyUsedByGoogle_DoesNotChangeAccount()
+        {
+            var user = _db.AddUser("a@test.vn", "", "User");
+            user.GoogleSubject = "google-subject";
+            await _db.Context.SaveChangesAsync();
+            Assert.False(await _service.RegisterAsync(NewUser()));
+            using var fresh = _db.Fresh();
+            Assert.Equal("", fresh.User.Single().Password);
+            Assert.Equal("google-subject", fresh.User.Single().GoogleSubject);
+        }
+
+        [Fact]
+        public async Task Register_MissingDefaultRole_DoesNotCreateAccountOrSendEmail()
+        {
+            await Assert.ThrowsAsync<DefaultRoleUnavailableException>(() => _service.RegisterAsync(NewUser()));
+            using var fresh = _db.Fresh();
+            Assert.Empty(fresh.User);
+            Assert.Empty(fresh.UserRole);
+            Assert.Null(_email.Code);
+        }
+
+        [Fact]
         public async Task Login_ValidCredentials_ReturnsTokenWithIdEmailAndRoles()
         {
             _db.AddRole("User");
             await _service.RegisterAsync(NewUser());
+            Assert.Null(await _service.LoginAsync("a@test.vn", "Secret@123"));
+            Assert.True(await _verification.VerifyAsync("a@test.vn", _email.Code!));
+            _db.Context.ChangeTracker.Clear();
 
             var result = await _service.LoginAsync("a@test.vn", "Secret@123");
 
@@ -78,6 +109,50 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.Equal("User", jwt.Claims.Single(c => c.Type == ClaimTypes.Role).Value);
             Assert.Equal("ePriTracker", jwt.Issuer);
             Assert.InRange(jwt.ValidTo, DateTime.UtcNow.AddMinutes(59), DateTime.UtcNow.AddMinutes(61)); // hết hạn sau 60 phút
+        }
+
+        [Fact]
+        public async Task Verification_LimitsAttempts_AndResendAfterCooldownReplacesCode()
+        {
+            _db.AddRole("User");
+            await _service.RegisterAsync(NewUser());
+            string originalCode = _email.Code!;
+            string wrong = originalCode == "000000" ? "000001" : "000000";
+            for (int i = 0; i < 5; i++)
+                Assert.False(await _verification.VerifyAsync("a@test.vn", wrong));
+            Assert.False(await _verification.VerifyAsync("a@test.vn", originalCode));
+            await _verification.SendAsync("a@test.vn");
+            Assert.Equal(1, _email.Count);
+            var user = _db.Context.User.Single();
+            user.EmailVerificationSentAt = DateTime.UtcNow.AddMinutes(-2);
+            await _db.Context.SaveChangesAsync();
+            await _verification.SendAsync("a@test.vn");
+            Assert.Equal(2, _email.Count);
+            Assert.True(await _verification.VerifyAsync("a@test.vn", _email.Code!));
+            Assert.False(await _verification.VerifyAsync("a@test.vn", _email.Code!));
+        }
+
+        [Fact]
+        public async Task Verification_ExpiredCodeCannotBeUsed()
+        {
+            _db.AddRole("User");
+            await _service.RegisterAsync(NewUser());
+            var user = _db.Context.User.Single();
+            user.EmailVerificationExpiresAt = DateTime.UtcNow.AddMinutes(-1);
+            await _db.Context.SaveChangesAsync();
+            Assert.False(await _verification.VerifyAsync("a@test.vn", _email.Code!));
+        }
+
+        private sealed class RecordingVerificationEmail : IVerificationEmailSender
+        {
+            public string? Code { get; private set; }
+            public int Count { get; private set; }
+            public Task SendVerificationCodeAsync(string recipientEmail, string code)
+            {
+                Code = code;
+                Count++;
+                return Task.CompletedTask;
+            }
         }
 
         [Theory]
@@ -105,16 +180,53 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Fact]
+        public async Task Login_InactiveAccount_IsRejected()
+        {
+            var user = _db.AddUser("locked@test.vn", "password", "User");
+            user.IsActive = false;
+            await _db.Context.SaveChangesAsync();
+            Assert.Null(await _service.LoginAsync(user.Email, "password"));
+        }
+
+        [Fact]
         public async Task GetCurrentUser_ReturnsSameShapeAsOldResponse()
         {
-            _db.AddUser("me@test.vn", "x", "User", "Admin");
+            var user = _db.AddUser("me@test.vn", "x", "User", "Admin");
 
-            var me = await _service.GetCurrentUserAsync("me@test.vn");
+            var me = await _service.GetCurrentUserAsync(user.UserId);
 
             Assert.Equal("Test User", me!.UserName);
             Assert.Equal("me@test.vn", me.UserEmail);
             Assert.Equal(new[] { "Admin", "User" }, me.Roles.OrderBy(r => r));
-            Assert.Null(await _service.GetCurrentUserAsync("khong-ton-tai@test.vn"));
+            Assert.True(me.HasPassword);
+            user.Password = "";
+            await _db.Context.SaveChangesAsync();
+            Assert.False((await _service.GetCurrentUserAsync(user.UserId))!.HasPassword);
+            Assert.Null(await _service.GetCurrentUserAsync(Guid.NewGuid()));
+        }
+
+        [Fact]
+        public async Task UpdateCurrentUser_TrimsNamesAndReturnsUpdatedProfile()
+        {
+            var user = _db.AddUser("profile@test.vn", "password", "User");
+
+            var result = await _service.UpdateCurrentUserAsync(user.UserId, "  Linh ", " Nguyen  ");
+
+            Assert.Equal(CurrentUserUpdateStatus.Success, result.Status);
+            Assert.Equal("Linh", result.User!.FirstName);
+            Assert.Equal("Nguyen", result.User.LastName);
+            Assert.Equal("Linh Nguyen", result.User.UserName);
+        }
+
+        [Fact]
+        public async Task UpdateCurrentUser_DeniesAdminAccounts()
+        {
+            var user = _db.AddUser("admin-profile@test.vn", "password", "User", "Admin");
+
+            var result = await _service.UpdateCurrentUserAsync(user.UserId, "Changed", "Name");
+
+            Assert.Equal(CurrentUserUpdateStatus.NotEligible, result.Status);
+            Assert.Equal("Test", _db.Fresh().User.Single().FirstName);
         }
     }
 

@@ -19,6 +19,39 @@ Content-Type: application/json
 
 { "firstName": "Smoke", "lastName": "Test", "email": "{{userEmail}}", "password": "{{userPassword}}" }
 
+### Xác thực email sau đăng ký (nhập mã nhận qua email)
+POST {{host}}/api/auth/verify-email
+Content-Type: application/json
+
+{ "email": "{{userEmail}}", "code": "123456" }
+
+### Gửi lại mã xác thực (ít nhất một phút giữa các lần gửi)
+POST {{host}}/api/auth/resend-verification
+Content-Type: application/json
+
+{ "email": "{{userEmail}}" }
+
+### Cấu hình công khai cho Google Identity Services
+GET {{host}}/api/auth/google-config
+
+### Google ID token lấy từ Google Identity Services (không gửi client secret)
+POST {{host}}/api/auth/google
+Content-Type: application/json
+
+{ "credential": "<Google ID token>" }
+
+### Xác thực Google OTP (dùng challengeId từ response trước)
+POST {{host}}/api/auth/google/verify
+Content-Type: application/json
+
+{ "challengeId": "<challengeId>", "code": "123456" }
+
+### Gửi lại Google OTP
+POST {{host}}/api/auth/google/resend
+Content-Type: application/json
+
+{ "challengeId": "<challengeId>" }
+
 ### 2. Đăng nhập User
 # @name loginUser
 POST {{host}}/api/auth/login
@@ -36,6 +69,24 @@ Content-Type: application/json
 ### 4. Thông tin user hiện tại
 GET {{host}}/api/auth/me
 Authorization: Bearer {{userToken}}
+
+### Thêm mật khẩu: dùng JWT của tài khoản Google chưa có mật khẩu
+POST {{host}}/api/auth/password/setup
+Authorization: Bearer {{userToken}}
+
+### Gửi lại mã thêm mật khẩu
+POST {{host}}/api/auth/password/setup/resend
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{ "challengeId": "<challengeId>" }
+
+### Xác thực và lưu mật khẩu đầu tiên
+POST {{host}}/api/auth/password/setup/verify
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{ "challengeId": "<challengeId>", "code": "012345", "password": "<mật khẩu mới>" }
 
 ############################## PRODUCT ##############################
 
@@ -63,6 +114,10 @@ Content-Type: application/json
 ### 6. Danh sách sản phẩm đang theo dõi
 # @name allProducts
 GET {{host}}/api/product/all
+Authorization: Bearer {{userToken}}
+
+### Tìm trong danh sách đang theo dõi, không phân biệt dấu và chữ hoa/thường
+GET {{host}}/api/product/all?search=dien%20thoai
 Authorization: Bearer {{userToken}}
 
 @productId = {{allProducts.response.body.$[0].productId}}
@@ -145,3 +200,19 @@ Authorization: Bearer {{userToken}}
 ### (KHÔNG chạy trừ khi muốn xoá thật) [Admin] Xoá sự kiện
 # DELETE {{host}}/api/Event/deleteEvent/{{eventId}}
 # Authorization: Bearer {{adminToken}}
+
+############################## PAGINATION API ##############################
+
+### Sản phẩm đang theo dõi - lọc và phân trang (JWT User)
+GET {{host}}/api/product/all/paged?page=1&pageSize=20&search=dien%20thoai&store=all&priceStatus=all&availability=all&sort=default
+Authorization: Bearer {{userToken}}
+
+### Sự kiện công khai - tìm không dấu và phân trang
+GET {{host}}/api/Event/getPublishedEvents/paged?page=1&pageSize=20&search=dai%20tiec%20dien%20may
+
+### Chi tiết một sự kiện công khai
+GET {{host}}/api/Event/{{eventId}}
+
+### Sản phẩm sự kiện - tìm và phân trang; 503 nghĩa là dữ liệu vẫn đang tải
+GET {{host}}/api/Event/getLiveEventProducts/{{eventId}}/paged?page=1&pageSize=20&search=dien%20thoai
+Authorization: Bearer {{userToken}}

@@ -225,6 +225,96 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.Empty(await _service.GetTrackedProductsAsync("ai@test.vn"));
         }
 
+        [Theory]
+        [InlineData("dien thoai")]
+        [InlineData(" ĐIỆN THOẠI ")]
+        [InlineData("DIE\u0323\u0302N THOA\u0323I")]
+        [InlineData("dIEn")]
+        public async Task GetTrackedProducts_SearchesNamesIgnoringVietnameseAccentsAndCase(string search)
+        {
+            var user = _db.AddUser("u@test.vn");
+            var other = _db.AddUser("o@test.vn");
+            var match = _db.AddProduct("https://fake.vn/a-p1.html", name: "Điện thoại mới");
+            var noMatch = _db.AddProduct("https://fake.vn/b-p2.html", name: "Máy tính");
+            var otherMatch = _db.AddProduct("https://fake.vn/c-p3.html", name: "Điện thoại riêng");
+            _db.Track(user, match, targetPrice: 900);
+            _db.Track(user, noMatch);
+            _db.Track(other, otherMatch);
+
+            var product = Assert.Single(await _service.GetTrackedProductsAsync("u@test.vn", search));
+
+            Assert.Equal(match.ProductId, product.ProductId);
+            Assert.Equal(900m, product.TargetPrice);
+        }
+
+        [Fact]
+        public async Task GetTrackedProducts_SearchHandlesEmptyAndUnmatchedQueries()
+        {
+            var user = _db.AddUser("u@test.vn");
+            var older = _db.AddProduct("https://fake.vn/a-p1.html", addedAt: DateTime.UtcNow.AddDays(-1), name: "Điện thoại");
+            var newer = _db.AddProduct("https://fake.vn/b-p2.html", addedAt: DateTime.UtcNow, name: "Tai nghe");
+            _db.Track(user, older);
+            _db.Track(user, newer);
+
+            var expected = new[] { newer.ProductId, older.ProductId };
+            Assert.Equal(expected, (await _service.GetTrackedProductsAsync("u@test.vn", "")).Select(p => p.ProductId));
+            Assert.Equal(expected, (await _service.GetTrackedProductsAsync("u@test.vn", "  ")).Select(p => p.ProductId));
+            Assert.Empty(await _service.GetTrackedProductsAsync("u@test.vn", "không khớp"));
+            Assert.Empty(await _service.GetTrackedProductsAsync("u@test.vn", "\u0301"));
+        }
+
+        [Fact]
+        public async Task GetTrackedProductsPage_FiltersBeforePagingAndKeepsUserScope()
+        {
+            var user = _db.AddUser("u@test.vn");
+            var other = _db.AddUser("o@test.vn");
+            var moreExpensive = _db.AddProduct("https://fake.vn/a-p1.html", price: 1000, name: "Đại tiệc điện máy");
+            var cheaper = _db.AddProduct("https://fake.vn/b-p2.html", price: 900, name: "Đại tiệc điện máy");
+            var otherUsersProduct = _db.AddProduct("https://fake.vn/c-p3.html", price: 1, name: "Đại tiệc điện máy");
+            _db.Track(user, moreExpensive, targetPrice: 750);
+            _db.Track(user, cheaper, targetPrice: 650);
+            _db.Track(other, otherUsersProduct, targetPrice: 1);
+            moreExpensive.LatestPrice = 800;
+            cheaper.LatestPrice = 700;
+            _db.Context.SaveChanges();
+
+            var firstPage = await _service.GetTrackedProductsPageAsync(
+                "u@test.vn", "dai tiec", "all", "below-initial", "all", "price-asc", 1, 1);
+            var secondPage = await _service.GetTrackedProductsPageAsync(
+                "u@test.vn", "dai tiec", "all", "below-initial", "all", "price-asc", 2, 1);
+            var pastLastPage = await _service.GetTrackedProductsPageAsync(
+                "u@test.vn", "dai tiec", "all", "below-initial", "all", "price-asc", 3, 1);
+            var noSearchMatches = await _service.GetTrackedProductsPageAsync(
+                "u@test.vn", "khong co", "all", "all", "all", "default", 1, 20);
+
+            Assert.Equal(2, firstPage.Total);
+            Assert.True(firstPage.HasTrackedProducts);
+            Assert.Equal(cheaper.ProductId, Assert.Single(firstPage.Items).ProductId);
+            Assert.Equal(moreExpensive.ProductId, Assert.Single(secondPage.Items).ProductId);
+            Assert.Empty(pastLastPage.Items);
+            Assert.Equal(2, pastLastPage.Total);
+            Assert.Equal(0, noSearchMatches.Total);
+            Assert.True(noSearchMatches.HasTrackedProducts);
+        }
+
+        [Fact]
+        public async Task GetTrackedProductsPage_UsesProductIdToBreakSortTies()
+        {
+            var user = _db.AddUser("u@test.vn");
+            var first = _db.AddProduct("https://fake.vn/a-p1.html", price: 1000);
+            var second = _db.AddProduct("https://fake.vn/b-p2.html", price: 1000);
+            _db.Track(user, first);
+            _db.Track(user, second);
+
+            var pageOne = await _service.GetTrackedProductsPageAsync(
+                user.Email, null, "all", "all", "all", "price-asc", 1, 1);
+            var pageTwo = await _service.GetTrackedProductsPageAsync(
+                user.Email, null, "all", "all", "all", "price-asc", 2, 1);
+            var expected = new[] { first.ProductId, second.ProductId }.OrderBy(id => id).ToArray();
+
+            Assert.Equal(expected, new[] { pageOne.Items[0].ProductId, pageTwo.Items[0].ProductId });
+        }
+
         [Fact]
         public async Task InitialPrice_IsPerUser_PriceAtTheTimeEachStartedTracking()
         {

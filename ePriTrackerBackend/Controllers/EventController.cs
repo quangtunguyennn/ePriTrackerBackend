@@ -2,6 +2,7 @@
 using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Services.Events;
 using ePriTrackerBackend.Services.Products;
+using ePriTrackerBackend.Services.Suggestions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
@@ -97,6 +98,51 @@ namespace ePriTrackerBackend.Controllers
             return Ok(await _eventService.GetPublishedAsync());
         }
 
+        [HttpGet("getPublishedEvents/paged")]
+        [AllowAnonymous]
+        [ProducesResponseType(typeof(PagedResponse<PublishedEventResponse>), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(object), StatusCodes.Status400BadRequest)]
+        public async Task<IActionResult> GetPublishedEventsPaged(
+            [FromQuery] string search = null,
+            [FromQuery] string page = "1",
+            [FromQuery] string pageSize = "20")
+        {
+            if (!PaginationQuery.TryParse(page, pageSize, out var pageNumber, out var size, out var message))
+                return BadRequest(new { message });
+
+            IEnumerable<Event> events = await _eventService.GetPublishedAsync();
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var normalizedSearch = VietnameseText.RemoveDiacritics(search.Trim());
+                events = events.Where(evt => normalizedSearch.Length > 0
+                    && evt.Title != null
+                    && VietnameseText.RemoveDiacritics(evt.Title)
+                        .Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase));
+            }
+
+            var ordered = events
+                .OrderByDescending(evt => evt.CreatedAt)
+                .ThenBy(evt => evt.EventId)
+                .ToList();
+            var total = ordered.Count;
+            var offset = (long)(pageNumber - 1) * size;
+            var items = offset > int.MaxValue
+                ? new List<PublishedEventResponse>()
+                : ordered.Skip((int)offset).Take(size).Select(ToPublishedEventResponse).ToList();
+
+            return Ok(new PagedResponse<PublishedEventResponse>(items, pageNumber, size, total));
+        }
+
+        [HttpGet("{eventId:guid}")]
+        [AllowAnonymous]
+        [ProducesResponseType(typeof(PublishedEventResponse), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(object), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> GetPublishedEvent(Guid eventId)
+        {
+            var evt = await _eventService.GetPublishedByIdAsync(eventId);
+            return evt == null ? NotFound(new { message = "Event not found." }) : Ok(ToPublishedEventResponse(evt));
+        }
+
         [HttpGet("getLiveEventProducts/{eventId}")]
         [AllowAnonymous]
         public async Task<IActionResult> GetLiveEventProducts(Guid eventId)
@@ -115,6 +161,69 @@ namespace ePriTrackerBackend.Controllers
                         new { message = "This event's products are still loading from the platform. Please try again in a few minutes." }),
                     _ => Ok(result.Products)
                 };
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        [HttpGet("getLiveEventProducts/{eventId:guid}/paged")]
+        [AllowAnonymous]
+        [ProducesResponseType(typeof(PagedResponse<LiveEventProductDTO>), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(object), StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(typeof(object), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(object), StatusCodes.Status503ServiceUnavailable)]
+        public async Task<IActionResult> GetLiveEventProductsPaged(
+            Guid eventId,
+            [FromQuery] string search = null,
+            [FromQuery] string page = "1",
+            [FromQuery] string pageSize = "20")
+        {
+            if (!PaginationQuery.TryParse(page, pageSize, out var pageNumber, out var size, out var message))
+                return BadRequest(new { message });
+
+            if (await _eventService.GetPublishedByIdAsync(eventId) == null)
+                return NotFound(new { message = "Event not found." });
+
+            try
+            {
+                bool isSignedIn = User.Identity?.IsAuthenticated == true;
+                var result = await _eventService.GetLiveProductsAsync(eventId, allowScrape: isSignedIn);
+
+                if (result.Status == LiveProductsStatus.StillLoading)
+                {
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                        new { message = "This event's products are still loading from the platform. Please try again in a few minutes." });
+                }
+
+                if (result.Status == LiveProductsStatus.EventNotFound)
+                    return NotFound(new { message = "Event not found." });
+
+                IEnumerable<LiveEventProductDTO> products = result.Status == LiveProductsStatus.NoProducts
+                    ? Enumerable.Empty<LiveEventProductDTO>()
+                    : result.Products;
+
+                if (!string.IsNullOrWhiteSpace(search))
+                {
+                    var normalizedSearch = VietnameseText.RemoveDiacritics(search.Trim());
+                    products = products.Where(product => normalizedSearch.Length > 0
+                        && product.ProductName != null
+                        && VietnameseText.RemoveDiacritics(product.ProductName)
+                            .Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase));
+                }
+
+                var ordered = products
+                    .OrderBy(product => product.ProductName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(product => product.ProductId, StringComparer.Ordinal)
+                    .ToList();
+                var total = ordered.Count;
+                var offset = (long)(pageNumber - 1) * size;
+                var items = offset > int.MaxValue
+                    ? new List<LiveEventProductDTO>()
+                    : ordered.Skip((int)offset).Take(size).ToList();
+
+                return Ok(new PagedResponse<LiveEventProductDTO>(items, pageNumber, size, total));
             }
             catch (Exception ex)
             {
@@ -160,5 +269,16 @@ namespace ePriTrackerBackend.Controllers
                 return BadRequest(new { message = ex.Message });
             }
         }
+
+        private static PublishedEventResponse ToPublishedEventResponse(Event evt)
+            => new PublishedEventResponse(
+                evt.EventId,
+                evt.Title,
+                evt.Platform,
+                evt.ImageUrl,
+                evt.EventLink,
+                evt.PreviewImageUrls == null ? Array.Empty<string>() : evt.PreviewImageUrls,
+                evt.EndsAt,
+                evt.EndsAtIsExact);
     }
 }

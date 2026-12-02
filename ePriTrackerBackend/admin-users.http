@@ -1,0 +1,15 @@
+@host = https://localhost:44338
+@adminToken = <admin JWT>
+@userId = <user id>
+
+### List all accounts (20 per page, including inactive accounts)
+GET {{host}}/api/admin/users?page=1
+Authorization: Bearer {{adminToken}}
+
+### Search by first name, last name, full name, or email
+GET {{host}}/api/admin/users?search=alice&page=1
+Authorization: Bearer {{adminToken}}
+
+### Deactivate a non-admin account (204; 404 if missing; 409 for an Admin)
+POST {{host}}/api/admin/users/{{userId}}/deactivate
+Authorization: Bearer {{adminToken}}

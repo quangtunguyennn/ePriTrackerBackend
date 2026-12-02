@@ -9,6 +9,7 @@ using ePriTrackerBackend.Services;
 using ePriTrackerBackend.Services.Events;
 using ePriTrackerBackend.Services.PriceCronJob;
 using ePriTrackerBackend.Services.YouTube;
+using ePriTrackerBackend.Services.Auth;
 using Hangfire;
 using Hangfire.SqlServer;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -17,6 +18,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using System;
 using System.Text;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -50,6 +52,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     // SignalR (WebSocket) không gửi được header Authorization → trình duyệt gửi JWT qua query "access_token", chỉ nhận ở đường dẫn hub
     options.Events = new JwtBearerEvents
     {
+        OnTokenValidated = ActiveUserJwtValidation.ValidateAsync,
         OnMessageReceived = context =>
         {
             var accessToken = context.Request.Query["access_token"];
@@ -68,6 +71,13 @@ builder.Services.AddCors(options =>
               .AllowAnyHeader()
               .AllowAnyMethod();
     });
+});
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 // ==========================================
@@ -149,6 +159,7 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseCors("AllowAll");
+app.UseRateLimiter();
 
 // Ngôn ngữ câu chữ (UICulture) của request lấy từ header Accept-Language (FE gửi theo nút EN | VI); lạ/thiếu → tiếng Anh.
 // CHỈ đổi UICulture: Culture (định dạng số/ngày dùng khi cào, parse giá) giữ nguyên như trước, không phụ thuộc người dùng.

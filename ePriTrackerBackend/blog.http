@@ -1,0 +1,58 @@
+@host = https://localhost:44338
+@adminToken = <admin JWT>
+@id = <blog post id>
+@slug = blog-example
+
+### Create an existing category before importing
+POST {{host}}/api/admin/blog/categories
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Laptop" }
+
+### List categories
+GET {{host}}/api/admin/blog/categories
+Authorization: Bearer {{adminToken}}
+
+### Validate without saving
+POST {{host}}/api/admin/blog/validate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "schemaVersion": 1, "language": "vi", "title": "Blog example", "excerpt": "Example", "category": "Laptop", "blocks": [{ "type": "paragraph", "text": "Text" }, { "type": "image", "url": "https://example.com/image.png", "alt": "Example image" }] }
+
+### Import draft
+POST {{host}}/api/admin/blog/import
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "schemaVersion": 1, "language": "vi", "title": "Blog example", "excerpt": "Example", "category": "Laptop", "blocks": [{ "type": "paragraph", "text": "Text" }, { "type": "image", "url": "https://example.com/image.png", "alt": "Example image" }] }
+
+### List admin articles
+GET {{host}}/api/admin/blog?status=draft&page=1
+Authorization: Bearer {{adminToken}}
+
+### Admin detail
+GET {{host}}/api/admin/blog/{{id}}
+Authorization: Bearer {{adminToken}}
+
+### Replace article contents; status does not change
+PUT {{host}}/api/admin/blog/{{id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "schemaVersion": 1, "language": "vi", "title": "Blog example", "slug": "blog-example", "excerpt": "Updated", "category": "Laptop", "blocks": [{ "type": "image", "url": "https://example.com/image.png", "alt": "Example image" }, { "type": "paragraph", "text": "Text after the image" }] }
+
+### Publish / unpublish
+POST {{host}}/api/admin/blog/{{id}}/publish
+Authorization: Bearer {{adminToken}}
+
+###
+POST {{host}}/api/admin/blog/{{id}}/unpublish
+Authorization: Bearer {{adminToken}}
+
+### Public list / detail (draft detail returns 404)
+GET {{host}}/api/blog?page=1
+
+###
+GET {{host}}/api/blog/{{slug}}

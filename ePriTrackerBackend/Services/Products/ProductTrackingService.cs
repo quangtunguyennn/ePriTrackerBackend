@@ -4,6 +4,7 @@ using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Repositories;
 using ePriTrackerBackend.Scraping.Abstractions;
 using ePriTrackerBackend.Scraping.Core;
+using ePriTrackerBackend.Services.Suggestions;
 
 namespace ePriTrackerBackend.Services.Products
 {
@@ -17,7 +18,10 @@ namespace ePriTrackerBackend.Services.Products
     {
         Task AddProductAsync(string productLink, string userEmail, decimal? targetPrice = null);
         Task<TrackDealResult> TrackDealAsync(Guid userId, TrackDealDto deal);
-        Task<List<TrackedProductDTO>> GetTrackedProductsAsync(string userEmail);
+        Task<List<TrackedProductDTO>> GetTrackedProductsAsync(string userEmail, string search = null);
+        Task<PagedTrackedProductsResponse> GetTrackedProductsPageAsync(
+            string userEmail, string search, string store, string priceStatus, string availability,
+            string sort, int page, int pageSize);
         Task<TrackedProductDTO> GetTrackedProductAsync(Guid productId, string userEmail);
         Task<Product> GetProductAsync(Guid productId);
         Task<bool> UntrackProductAsync(Guid productId, string userEmail);
@@ -206,15 +210,121 @@ namespace ePriTrackerBackend.Services.Products
             return true;
         }
 
-        public async Task<List<TrackedProductDTO>> GetTrackedProductsAsync(string userEmail)
+        public async Task<List<TrackedProductDTO>> GetTrackedProductsAsync(string userEmail, string search = null)
         {
             var user = await _users.FindByEmailAsync(userEmail);
             if (user == null) return new List<TrackedProductDTO>();
-            return (await _trackedItems.GetByUserWithProductsAsync(user.UserId))
-                .Where(i => i.Product != null)
+
+            var items = (await _trackedItems.GetByUserWithProductsAsync(user.UserId))
+                .Where(i => i.Product != null);
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var normalizedSearch = VietnameseText.RemoveDiacritics(search.Trim());
+                items = items.Where(i => normalizedSearch.Length > 0
+                    && i.Product.ProductName != null
+                    && VietnameseText.RemoveDiacritics(i.Product.ProductName)
+                        .Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return items
                 .Select(i => TrackedProductDTO.From(i.Product, i))
                 .ToList();
         }
+
+        public async Task<PagedTrackedProductsResponse> GetTrackedProductsPageAsync(
+            string userEmail, string search, string store, string priceStatus, string availability,
+            string sort, int page, int pageSize)
+        {
+            var user = await _users.FindByEmailAsync(userEmail);
+            var trackedItems = user == null
+                ? new List<Item>()
+                : (await _trackedItems.GetByUserWithProductsAsync(user.UserId))
+                    .Where(i => i.Product != null)
+                    .ToList();
+            bool hasTrackedProducts = trackedItems.Count > 0;
+            IEnumerable<Item> results = trackedItems;
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var normalizedSearch = VietnameseText.RemoveDiacritics(search.Trim());
+                results = results.Where(i => normalizedSearch.Length > 0
+                    && i.Product.ProductName != null
+                    && VietnameseText.RemoveDiacritics(i.Product.ProductName)
+                        .Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (!string.Equals(store, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                results = results.Where(i =>
+                    _scrapers.TryResolve(i.Product.ProductLink, out var scraper)
+                    && string.Equals(scraper.Platform, store, StringComparison.OrdinalIgnoreCase));
+            }
+
+            results = priceStatus.ToLowerInvariant() switch
+            {
+                "target-reached" => results.Where(i => IsValidPrice(i.Product.LatestPrice)
+                    && IsValidPrice(i.TargetPrice) && i.Product.LatestPrice <= i.TargetPrice),
+                "below-initial" => results.Where(i => IsValidPrice(i.Product.LatestPrice)
+                    && IsValidPrice(i.InitialPrice) && i.Product.LatestPrice < i.InitialPrice),
+                "above-initial" => results.Where(i => IsValidPrice(i.Product.LatestPrice)
+                    && IsValidPrice(i.InitialPrice) && i.Product.LatestPrice > i.InitialPrice),
+                "target-set" => results.Where(i => IsValidPrice(i.TargetPrice)),
+                "target-unset" => results.Where(i => !IsValidPrice(i.TargetPrice)),
+                _ => results
+            };
+
+            results = availability.ToLowerInvariant() switch
+            {
+                "delisted" => results.Where(i => i.Product.IsDelisted),
+                "in-stock" => results.Where(i => !i.Product.IsDelisted && i.Product.IsInStock),
+                "out-of-stock" => results.Where(i => !i.Product.IsDelisted && !i.Product.IsInStock),
+                _ => results
+            };
+
+            var ordered = sort.ToLowerInvariant() switch
+            {
+                "price-asc" => results
+                    .OrderBy(i => IsValidPrice(i.Product.LatestPrice) ? 0 : 1)
+                    .ThenBy(i => IsValidPrice(i.Product.LatestPrice) ? i.Product.LatestPrice : 0)
+                    .ThenBy(i => i.Product.ProductId),
+                "price-desc" => results
+                    .OrderBy(i => IsValidPrice(i.Product.LatestPrice) ? 0 : 1)
+                    .ThenByDescending(i => IsValidPrice(i.Product.LatestPrice) ? i.Product.LatestPrice : 0)
+                    .ThenBy(i => i.Product.ProductId),
+                "updated" => results
+                    .OrderBy(i => i.Product.LastUpdatedAt.HasValue ? 0 : 1)
+                    .ThenByDescending(i => i.Product.LastUpdatedAt)
+                    .ThenBy(i => i.Product.ProductId),
+                "biggest-drop" => results
+                    .OrderBy(i => HasValidPriceDrop(i) ? 0 : 1)
+                    .ThenByDescending(i => HasValidPriceDrop(i)
+                        ? i.InitialPrice.Value - i.Product.LatestPrice.Value
+                        : 0)
+                    .ThenBy(i => i.Product.ProductId),
+                _ => results
+                    .OrderByDescending(i => i.Product.AddedAt)
+                    .ThenBy(i => i.Product.ProductId)
+            };
+
+            var matchingItems = ordered.ToList();
+            var total = matchingItems.Count;
+            var offset = (long)(page - 1) * pageSize;
+            var pageItems = offset > int.MaxValue
+                ? new List<TrackedProductDTO>()
+                : matchingItems.Skip((int)offset).Take(pageSize)
+                    .Select(i => TrackedProductDTO.From(i.Product, i))
+                    .ToList();
+
+            return new PagedTrackedProductsResponse(pageItems, page, pageSize, total, hasTrackedProducts);
+        }
+
+        private static bool IsValidPrice(decimal? price) => price.HasValue && price.Value > 0;
+
+        private static bool HasValidPriceDrop(Item item)
+            => IsValidPrice(item.InitialPrice)
+                && IsValidPrice(item.Product.LatestPrice)
+                && item.Product.LatestPrice < item.InitialPrice;
 
         public async Task<TrackedProductDTO> GetTrackedProductAsync(Guid productId, string userEmail)
         {

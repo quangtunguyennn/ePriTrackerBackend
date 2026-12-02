@@ -13,5 +13,8 @@ namespace ePriTrackerBackend.Models.DTOs
         public string UserName { get; set; }
         public string UserEmail { get; set; }
         public List<string> Roles { get; set; } = new List<string>();
+        public bool HasPassword { get; set; }
+        public string FirstName { get; set; }
+        public string LastName { get; set; }
     }
 }

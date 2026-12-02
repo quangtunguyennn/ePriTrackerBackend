@@ -328,7 +328,11 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                     _logger.LogInformation("📦 {Platform}: {Got}/{Total} sản phẩm lấy giá theo lô.", scraper.Platform, prices.Count, requests.Count);
                     _metrics.Record(new ScrapeRecord
                     {
-                        Platform = scraper.Platform, Operation = ScrapeOperations.BatchPrice, Success = true, Duration = stopwatch.Elapsed, Target = target
+                        Platform = scraper.Platform,
+                        Operation = ScrapeOperations.BatchPrice,
+                        Success = true,
+                        Duration = stopwatch.Elapsed,
+                        Target = target
                     });
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -337,7 +341,12 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                     _logger.LogWarning(ex, "⚠️ Lấy giá theo lô trên {Platform} lỗi – chuyển sang cào từng sản phẩm.", scraper.Platform);
                     _metrics.Record(new ScrapeRecord
                     {
-                        Platform = scraper.Platform, Operation = ScrapeOperations.BatchPrice, Success = false, Duration = stopwatch.Elapsed, Target = target, Error = ex.Message
+                        Platform = scraper.Platform,
+                        Operation = ScrapeOperations.BatchPrice,
+                        Success = false,
+                        Duration = stopwatch.Elapsed,
+                        Target = target,
+                        Error = ex.Message
                     });
                 }
             }

@@ -1,6 +1,8 @@
 using ePriTrackerBackend.Repositories;
+using ePriTrackerBackend.Hubs;
 using ePriTrackerBackend.Services;
 using ePriTrackerBackend.Services.Admin;
+using ePriTrackerBackend.Services.Blog;
 using ePriTrackerBackend.Services.Auth;
 using ePriTrackerBackend.Services.Events;
 using ePriTrackerBackend.Services.Notification;
@@ -20,6 +22,7 @@ namespace ePriTrackerBackend.Extensions
         {
             services.AddScoped<IUnitOfWork, EfUnitOfWork>();
             services.AddScoped<IUserRepository, UserRepository>();
+            services.AddScoped<IAdminUserRepository, AdminUserRepository>();
             services.AddScoped<IProductRepository, ProductRepository>();
             services.AddScoped<ITrackedItemRepository, TrackedItemRepository>();
             services.AddScoped<ISuggestionRepository, SuggestionRepository>();
@@ -39,6 +42,11 @@ namespace ePriTrackerBackend.Extensions
             services.AddSingleton<IPasswordService, PasswordService>();
             services.AddSingleton<IJwtTokenService, JwtTokenService>();
             services.AddScoped<IAuthService, AuthService>();
+            services.AddScoped<IEmailVerificationService, EmailVerificationService>();
+            services.AddScoped<IGoogleLoginService, GoogleLoginService>();
+            services.AddScoped<IPasswordSetupService, PasswordSetupService>();
+            services.AddScoped<IPasswordChangeService, PasswordChangeService>();
+            services.AddSingleton<IGoogleCredentialValidator, GoogleCredentialValidator>();
 
             // Sản phẩm & gợi ý
             services.AddScoped<IProductTrackingService, ProductTrackingService>();
@@ -59,6 +67,9 @@ namespace ePriTrackerBackend.Extensions
             services.AddScoped<INotificationService, NotificationService>();
             services.AddScoped<INotificationInboxService, NotificationInboxService>(); // chuông thông báo của người dùng
             services.AddTransient<IEmailService, EmailService>();
+            services.AddTransient<IVerificationEmailSender, EmailService>();
+            services.AddTransient<IPasswordSetupEmailSender, EmailService>();
+            services.AddTransient<IPasswordChangeEmailSender, EmailService>();
 
             // Job Hangfire (giữ nguyên tên interface – Hangfire lưu tên kiểu dưới DB)
             services.AddScoped<IPriceCrawlerWorker, PriceCrawlerWorker>(); // "adaptive-price-crawler-job" – cào theo Tier
@@ -69,6 +80,9 @@ namespace ePriTrackerBackend.Extensions
             services.AddScoped<IAdminMonitoringService, AdminMonitoringService>();
             services.AddScoped<IAdminStatsService, AdminStatsService>();
             services.AddScoped<IAdminEventService, AdminEventService>();
+            services.AddScoped<IAdminUserService, AdminUserService>();
+            services.AddSingleton<NotificationConnectionRegistry>();
+            services.AddScoped<IBlogService, BlogService>();
 
             return services;
         }

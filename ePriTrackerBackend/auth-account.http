@@ -1,0 +1,50 @@
+@host = https://localhost:44338
+@email = <verified User account email>
+@currentPassword = <current password>
+@newPassword = <new password, 8-256 characters>
+@token = {{login.response.body.$.token}}
+@challengeId = {{startPasswordChange.response.body.$.challengeId}}
+
+### Sign in with an active, verified User account
+# @name login
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "{{email}}", "password": "{{currentPassword}}" }
+
+### Read current profile
+GET {{host}}/api/auth/me
+Authorization: Bearer {{token}}
+
+### Update profile names
+PATCH {{host}}/api/auth/me
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "firstName": "Linh", "lastName": "Nguyen" }
+
+### Start password change (confirm the current password)
+# @name startPasswordChange
+POST {{host}}/api/auth/password/change
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "currentPassword": "{{currentPassword}}" }
+
+### Resend code after the one-minute cooldown, if needed
+POST {{host}}/api/auth/password/change/resend
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "challengeId": "{{challengeId}}" }
+
+### Verify with the six-digit code received by email
+POST {{host}}/api/auth/password/change/verify
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "challengeId": "{{challengeId}}", "code": "<six-digit email code>", "newPassword": "{{newPassword}}" }
+
+### The old token is expected to be rejected after a successful password change
+GET {{host}}/api/auth/me
+Authorization: Bearer {{token}}

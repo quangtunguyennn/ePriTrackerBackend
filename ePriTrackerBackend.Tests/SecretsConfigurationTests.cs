@@ -79,6 +79,13 @@ namespace ePriTrackerBackend.Tests
             await service.SendProductDelistedEmailAsync("u@test.vn", "U", "SP", 1000, "https://x");
         }
 
+        [Fact]
+        public async Task VerificationEmail_WithoutPassword_FailsExplicitly()
+        {
+            var service = new EmailService(Config(), NullLogger<EmailService>.Instance);
+            await Assert.ThrowsAsync<VerificationEmailException>(() => service.SendVerificationCodeAsync("u@test.vn", "123456"));
+        }
+
         private sealed class Env : Microsoft.Extensions.Hosting.IHostEnvironment
         {
             public string EnvironmentName { get; set; } = "Development";
