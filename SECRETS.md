@@ -51,6 +51,16 @@ Giá trị lưu tại `%APPDATA%\Microsoft\UserSecrets\928ce124-4681-44de-914f-6
 
 > Chạy lệnh/script trong terminal của chính bạn (Windows Terminal, Developer PowerShell). Công cụ chạy dạng ứng dụng đóng gói (MSIX, vd ứng dụng Claude desktop) bị Windows chuyển `%APPDATA%` sang thư mục ảo riêng → Visual Studio không thấy file.
 
+### Database riêng của từng máy
+
+`appsettings.json` dùng chung cho cả nhóm nên luôn trỏ tới LocalDB `(localdb)\MSSQLLocalDB`, database `ePriTracker2`. **Không sửa chuỗi kết nối trong file này** (commit lên sẽ làm hỏng máy người khác). Máy dùng SQL Server khác (vd SQL Express) hoặc database tên khác thì ghi đè bằng User Secrets, chạy tại thư mục chứa solution:
+
+```powershell
+dotnet user-secrets set "ConnectionStrings:DBConnection" "Server=localhost\SQLEXPRESS01;Database=ePriTracker2;Trusted_Connection=True;TrustServerCertificate=True;" --project .\ePriTrackerBackend
+```
+
+Bỏ ghi đè để quay về LocalDB: `dotnet user-secrets remove "ConnectionStrings:DBConnection" --project .\ePriTrackerBackend`.
+
 ## Server / máy demo (biến môi trường)
 
 Dấu `:` đổi thành `__`:
