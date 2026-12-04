@@ -3,8 +3,8 @@ using ePriTrackerBackend.Models.Context;
 namespace ePriTrackerBackend.Repositories
 {
     /// <summary>
-    /// Ghi mọi thay đổi đang chờ của các repository xuống DB trong một lần.
-    /// Các repository dùng chung một DbContext (scoped) nên service quyết định thời điểm lưu.
+    /// Writes all pending repository changes to the DB in one go.
+    /// Repositories share one (scoped) DbContext, so the service decides when to save.
     /// </summary>
     public interface IUnitOfWork
     {

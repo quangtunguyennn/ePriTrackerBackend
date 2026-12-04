@@ -5,21 +5,21 @@ using Microsoft.EntityFrameworkCore;
 namespace ePriTrackerBackend.Repositories
 {
     /// <summary>
-    /// Truy cập bảng Event và EventProduct. (EventRepository cũ thực chất là scraper – đã chuyển sang TikiScraper.)
+    /// Access to the Event and EventProduct tables. (The old EventRepository was really a scraper – moved to TikiScraper.)
     /// </summary>
     public interface IEventRepository
     {
-        /// <summary>Mọi sự kiện của một sàn (có theo dõi thay đổi để cập nhật/xoá).</summary>
+        /// <summary>Every event of one platform (tracked so it can be updated/deleted).</summary>
         Task<List<Event>> GetByPlatformAsync(string platform);
         Task<List<Event>> GetByPlatformNewestFirstAsync(string platform);
 
-        /// <summary>Sự kiện đang bật hiển thị của mọi sàn, mới nhất trước. Lọc hết hạn (EndsAt) ở tầng service.</summary>
+        /// <summary>Visible events of every platform, newest first. Expiry (EndsAt) is filtered in the service layer.</summary>
         Task<List<Event>> GetPublishedNewestFirstAsync();
         Task<List<Event>> GetCreatedBeforeAsync(DateTime createdBeforeUtc, string platform);
         Task<Event> FindByIdAsync(Guid eventId);
         Task<Event> FindByTitleOrLinkAsync(string title, string eventLink, string platform);
 
-        /// <summary>Sự kiện đầu tiên có link chứa mã chiến dịch (không phân biệt hoa thường).</summary>
+        /// <summary>First event whose link contains the campaign code (case-insensitive).</summary>
         Task<Event> FindByLinkContainingAsync(string campaignCode);
 
         void Add(Event evt);

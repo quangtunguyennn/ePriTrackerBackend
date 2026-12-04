@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace ePriTrackerBackend.Controllers
 {
-    [Route("api/[controller]")] // Route sẽ là: /api/Product
+    [Route("api/[controller]")] // Route: /api/Product
     [ApiController]
     public class ProductController : ControllerBase
     {
@@ -24,14 +24,14 @@ namespace ePriTrackerBackend.Controllers
             _suggestions = suggestions;
             _youTubeService = youTubeService;
         }
-        // Thêm class request này vào trong ProductController (hoặc để ra file riêng trong thư mục DTOs)
+        // Request body for adding a product
         public class AddProductRequest
         {
             public string ProductLink { get; set; }
             public decimal? TargetPrice { get; set; }
         }
 
-        // Cập nhật lại hàm AddProduct
+        // Add a product to the user's tracking list
         [HttpPost("/api/product/add")]
         [Authorize(Roles = "User")]
         public async Task<IActionResult> AddProduct([FromBody] AddProductRequest request)
@@ -41,7 +41,7 @@ namespace ePriTrackerBackend.Controllers
                 var userEmail = User?.Identity?.Name;
                 if (string.IsNullOrEmpty(userEmail)) return Unauthorized();
 
-                // Truyền thêm request.TargetPrice vào hàm AddProductAsync
+                // Pass request.TargetPrice to AddProductAsync
                 await _tracking.AddProductAsync(request.ProductLink, userEmail, request.TargetPrice);
 
                 return Ok(new { message = "Product added to your tracking list!" });
@@ -106,7 +106,7 @@ namespace ePriTrackerBackend.Controllers
             if (string.IsNullOrEmpty(userEmail)) return Unauthorized();
             if (!await CanAccessAsync(id, userEmail)) return ProductNotFound();
 
-            // Kèm giá ban đầu của CHÍNH người đang xem (bảng Item)
+            // Include the initial price of the CURRENT viewer (Item table)
             var product = await _tracking.GetTrackedProductAsync(id, userEmail);
 
             if (product == null) return NotFound(new { message = "Product not found." });
@@ -154,7 +154,7 @@ namespace ePriTrackerBackend.Controllers
             }
             catch (Exception ex)
             {
-                // Bắt lỗi nghiệp vụ (như "Sản phẩm không tồn tại")
+                // Business errors (e.g. "product does not exist")
                 return BadRequest(new { message = ex.Message });
             }
         }
@@ -187,7 +187,7 @@ namespace ePriTrackerBackend.Controllers
                 var product = await _tracking.GetProductAsync(productId);
                 if (product == null) return ProductNotFound();
 
-                // Lấy đúng 3 video review
+                // Exactly 3 review videos
                 var videos = await _youTubeService.GetReviewVideosAsync(product.ProductName, 3);
 
                 return Ok(videos);
@@ -198,7 +198,7 @@ namespace ePriTrackerBackend.Controllers
             }
         }
 
-        // Trả 404 (không phải 403) để không lộ việc sản phẩm có tồn tại hay không
+        // Return 404 (not 403) so we do not reveal whether the product exists
         private Task<bool> CanAccessAsync(Guid productId, string userEmail)
             => _tracking.CanAccessProductAsync(productId, userEmail, User.IsInRole("Admin"));
 

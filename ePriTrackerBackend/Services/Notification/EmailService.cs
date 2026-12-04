@@ -10,7 +10,7 @@ namespace ePriTrackerBackend.Services.Notification
     {
         Task SendPriceDropEmailAsync(string recipientEmail, string recipientName, string productName, decimal newPrice, decimal targetPrice, string productLink);
 
-        /// <summary>Sản phẩm đang theo dõi đã bị gỡ khỏi sàn – hệ thống ngưng cào giá.</summary>
+        /// <summary>A tracked product was removed from the platform – the system stopped crawling its price.</summary>
         Task SendProductDelistedEmailAsync(string recipientEmail, string recipientName, string productName, decimal? lastPrice, string productLink);
     }
 
@@ -143,7 +143,7 @@ namespace ePriTrackerBackend.Services.Notification
             return (subject, Layout(vietnamese, english));
         }
 
-        /// <summary>Tiêu đề + nội dung email đạt giá mục tiêu (song ngữ). Tách riêng để test không cần SMTP.</summary>
+        /// <summary>Subject + body of the target price email (bilingual). Separate so tests do not need SMTP.</summary>
         public static (string Subject, string Html) BuildPriceDropEmail(string recipientName, string productName, decimal newPrice, decimal targetPrice, string productLink)
         {
             string name = WebUtility.HtmlEncode(productName ?? "");
@@ -165,7 +165,7 @@ namespace ePriTrackerBackend.Services.Notification
             return ($"[ePriTracker] Giá mục tiêu đã đạt: {subjectName} | Price target reached", Layout(vietnamese, english));
         }
 
-        /// <summary>Tiêu đề + nội dung email sản phẩm bị gỡ khỏi sàn (song ngữ).</summary>
+        /// <summary>Subject + body of the product removed email (bilingual).</summary>
         public static (string Subject, string Html) BuildDelistedEmail(string recipientName, string productName, decimal? lastPrice, string productLink)
         {
             string name = WebUtility.HtmlEncode(productName ?? "");
@@ -304,11 +304,11 @@ namespace ePriTrackerBackend.Services.Notification
             bool required = false,
             bool hideRecipient = false)
         {
-            // Mật khẩu SMTP lấy từ User Secrets / biến môi trường "SmtpSettings__Password"; thiếu → bỏ qua gửi mail (thông báo trong DB vẫn được ghi)
+            // The SMTP password comes from User Secrets / the "SmtpSettings__Password" environment variable; missing → email sending is skipped (the DB notification is still written)
             if (string.IsNullOrWhiteSpace(_config[ePriTrackerBackend.Extensions.SecretsConfiguration.SmtpPassword]))
             {
                 if (required) throw new VerificationEmailException("SMTP is not configured for email verification.");
-                _logger.LogWarning("📧 [EMAIL SKIPPED] Chưa cấu hình SmtpSettings:Password – không gửi email {Kind} tới {Email}", kind, recipientEmail);
+                _logger.LogWarning("📧 [EMAIL SKIPPED] SmtpSettings:Password is not configured – not sending {Kind} email to {Email}", kind, recipientEmail);
                 return;
             }
 
@@ -331,14 +331,14 @@ namespace ePriTrackerBackend.Services.Notification
                 if (hideRecipient)
                     _logger.LogInformation("Password-change email delivered.");
                 else
-                    _logger.LogInformation("📧 [EMAIL SUCCESS] Đã gửi email {Kind} thành công tới {Email}", kind, recipientEmail);
+                    _logger.LogInformation("📧 [EMAIL SUCCESS] Sent {Kind} email to {Email}", kind, recipientEmail);
             }
             catch (Exception ex)
             {
                 if (hideRecipient)
                     _logger.LogError("Password-change email delivery failed.");
                 else
-                    _logger.LogError(ex, "❌ [EMAIL ERROR] Lỗi khi gửi email {Kind} tới {Email}", kind, recipientEmail);
+                    _logger.LogError(ex, "❌ [EMAIL ERROR] Failed to send {Kind} email to {Email}", kind, recipientEmail);
                 if (required) throw new VerificationEmailException("Could not send verification email.", ex, sendAttempted);
             }
         }

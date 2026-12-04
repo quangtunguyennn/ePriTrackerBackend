@@ -24,7 +24,6 @@ namespace ePriTrackerBackend.Repositories
 
         public void Add(Product product) => _context.Product.Add(product);
 
-        // BỔ SUNG PHƯƠNG THỨC NÀY
         public void Update(Product product) => _context.Product.Update(product);
 
         public async Task<List<Product>> GetTrackedByUserAsync(Guid userId)
@@ -54,16 +53,16 @@ namespace ePriTrackerBackend.Repositories
 
         public async Task<List<Product>> GetDueForCrawlAsync(DateTimeOffset now, int take, CancellationToken cancellationToken = default)
         {
-            // Lọc/sắp theo NextCrawlAt trong bộ nhớ (SQLite của test không so sánh được DateTimeOffset); chỉ đọc Id + hạn
-            // nên nhẹ, rồi mới nạp đủ cột (kể cả mô tả dài) cho đúng số sản phẩm cần cào.
+            // Filter/sort by NextCrawlAt in memory (the test SQLite cannot compare DateTimeOffset); only Id + due time are read
+            // so it stays light, then the full columns (including long descriptions) are loaded for just the products to crawl.
             var schedule = await _context.Product
                 .AsNoTracking()
-                .Where(p => p.ActiveTrackersCount > 0 && p.NextCrawlAt != null && !p.IsDelisted) // đã gỡ khỏi sàn → ngưng cào
+                .Where(p => p.ActiveTrackersCount > 0 && p.NextCrawlAt != null && !p.IsDelisted) // removed from the platform → crawling stopped
                 .Select(p => new { p.ProductId, p.NextCrawlAt, NeedsGallery = p.ImageUrls == null })
                 .ToListAsync(cancellationToken);
 
-            // Sản phẩm chưa từng có ảnh gallery (thêm trước khi có tính năng này) coi như đến hạn ngay để bổ sung một lần;
-            // xếp SAU các sản phẩm thật sự tới lịch để không làm chậm cập nhật giá.
+            // Products that never had gallery images (added before this feature) count as due right away so they are filled once;
+            // sorted AFTER products that are really due so price updates are not delayed.
             var dueIds = schedule
                 .Where(s => s.NextCrawlAt <= now || s.NeedsGallery)
                 .OrderBy(s => s.NextCrawlAt <= now ? 0 : 1)

@@ -19,14 +19,14 @@ namespace ePriTrackerBackend.Models.Entities
         public string Description { get; set; }
 
         /// <summary>
-        /// Ảnh gallery của trang sản phẩm (URL trên CDN của sàn, đúng thứ tự sàn hiển thị, tối đa
-        /// <see cref="ePriTrackerBackend.Scraping.Core.ProductGallery.MaxImages"/>). EF lưu dạng mảng JSON trong một cột. Null = chưa cào được (sản phẩm cũ).
+        /// Gallery images of the product page (URLs on the platform's CDN, in the order the platform shows them, at most
+        /// <see cref="ePriTrackerBackend.Scraping.Core.ProductGallery.MaxImages"/>). EF stores them as a JSON array in one column. Null = not scraped yet (older products).
         /// </summary>
         public List<string> ImageUrls { get; set; }
 
         /// <summary>
-        /// "Tính năng nổi bật" sàn công bố (Tiki: highlight; CellphoneS: key selling points), tối đa
-        /// <see cref="ePriTrackerBackend.Scraping.Core.ProductGallery.MaxHighlights"/> câu. Lưu dạng mảng JSON. Null/rỗng = sàn không có.
+        /// "Key features" published by the platform (Tiki: highlight; CellphoneS: key selling points), at most
+        /// <see cref="ePriTrackerBackend.Scraping.Core.ProductGallery.MaxHighlights"/> lines. Stored as a JSON array. Null/empty = the platform has none.
         /// </summary>
         public List<string> Highlights { get; set; }
 
@@ -35,72 +35,72 @@ namespace ePriTrackerBackend.Models.Entities
         public DateTimeOffset? LastUpdatedAt { get; set; }
 
         /// <summary>
-        /// Còn hàng trên sàn. Hết hàng thì GIỮ giá gần nhất, không tự bỏ theo dõi – người dùng tự quyết định.
-        /// (Không khai báo default trong model: EF luôn gửi giá trị thật; migration điền true cho dữ liệu cũ.)
+        /// In stock on the platform. When out of stock the latest price is KEPT and the product is not untracked automatically – the user decides.
+        /// (No default declared in the model: EF always sends the real value; the migration filled true for existing rows.)
         /// </summary>
         public bool IsInStock { get; set; } = true;
 
-        /// <summary>Thời điểm phát hiện hết hàng; null khi đang còn hàng.</summary>
+        /// <summary>When the product was found out of stock; null while in stock.</summary>
         public DateTimeOffset? OutOfStockSince { get; set; }
 
         /// <summary>
-        /// Lần cuối lấy được dữ liệu từ sàn (dù giá không đổi). Khác <see cref="LastUpdatedAt"/> = lần cuối GIÁ ĐỔI.
-        /// Trang Admin dùng để đếm sản phẩm "lâu không cào được". Migration AddLastCheckedAtToProduct (dữ liệu cũ lấy = LastUpdatedAt).
+        /// Last time data was fetched from the platform (even if the price did not change). Unlike <see cref="LastUpdatedAt"/> = last time the PRICE CHANGED.
+        /// Used by the Admin page to count products "not scraped for a long time". Migration AddLastCheckedAtToProduct (existing rows = LastUpdatedAt).
         /// </summary>
         public DateTimeOffset? LastCheckedAt { get; set; }
 
         /// <summary>
-        /// Sàn đã gỡ sản phẩm (trang trả 404/410, hoặc Tiki "ngừng kinh doanh") – xác nhận đủ <c>PriceCrawlerWorker.NotFoundChecksToDelist</c>
-        /// lần trải trên ít nhất 24 giờ. Đánh dấu thì NGƯNG CÀO hẳn, giữ giá + lịch sử cuối cùng; người dùng tự xoá khỏi danh sách.
+        /// The platform removed the product (page returns 404/410, or Tiki "discontinued") – confirmed <c>PriceCrawlerWorker.NotFoundChecksToDelist</c>
+        /// times over at least 24 hours. Once flagged, scraping STOPS for good, the last price + history are kept; the user removes it from the list.
         /// Migration AddDelistedToProduct.
         /// </summary>
         public bool IsDelisted { get; set; }
 
         public DateTimeOffset? DelistedAt { get; set; }
 
-        /// <summary>Số lần liên tiếp sàn báo "không còn" (đặt lại 0 khi cào được bình thường).</summary>
+        /// <summary>Consecutive times the platform reported "gone" (reset to 0 after a normal scrape).</summary>
         public int NotFoundCount { get; set; }
 
-        /// <summary>Lần đầu của chuỗi "không còn" hiện tại – để kiểm tra đã đủ 24 giờ chưa.</summary>
+        /// <summary>First check of the current "gone" streak – used to check whether 24 hours have passed.</summary>
         public DateTimeOffset? FirstNotFoundAt { get; set; }
 
         /// <summary>
-        /// Mã sản phẩm trên sàn dùng cho lấy giá theo lô (vd CellphoneS product_id). Job giá tự tra và lưu lần đầu; null với sàn không cần.
+        /// Product ID on the platform used for batch price lookups (e.g. CellphoneS product_id). The price job looks it up and saves it the first time; null for platforms that do not need it.
         /// </summary>
         [MaxLength(50)]
         public string PlatformProductId { get; set; }
 
         // =======================================================
-        // CÁC TRƯỜNG TỐI ƯU CRONJOB, TÍNH TOÁN KHOẢNG GIÁ & TIER
+        // CRON JOB OPTIMISATION FIELDS: PRICE GAP & TIER
         // =======================================================
 
         /// <summary>
-        /// Giá mục tiêu cao nhất của tất cả user đang theo dõi SP này.
-        /// Dùng để tính toán khoảng cách giá (Price Gap) để phân Tier quét.
+        /// Highest target price among all users tracking this product.
+        /// Used to compute the price gap that decides the crawl tier.
         /// </summary>
         public decimal? MaxTargetPrice { get; set; }
 
         /// <summary>
-        /// Tổng số người dùng đang theo dõi. 
-        /// Nếu = 0 -> Đẩy xuống Tier 4 (Ngủ đông).
+        /// Number of users currently tracking the product.
+        /// If 0 -> moved down to Tier 4 (dormant).
         /// </summary>
         public int ActiveTrackersCount { get; set; } = 0;
 
         /// <summary>
-        /// Mốc thời gian hệ thống sẽ lấy SP này ra để crawl lần tiếp theo.
-        /// (Lưu ý: Cần đánh Index Composite cho trường này và ActiveTrackersCount).
+        /// When the system will pick this product for its next crawl.
+        /// (Note: needs a composite index on this field and ActiveTrackersCount.)
         /// </summary>
         public DateTimeOffset? NextCrawlAt { get; set; }
 
         /// <summary>
-        /// Lưu cấp độ ưu tiên hiện tại của sản phẩm.
-        /// 0: Báo động đỏ, 1: Sát ngưỡng, 2: Gần ngưỡng, 3: Xa ngưỡng, 4: Ngủ đông
+        /// Current priority tier of the product.
+        /// 0: target reached, 1: very close, 2: close, 3: far, 4: dormant
         /// </summary>
         public int CurrentTier { get; set; } = 3;
 
         /// <summary>
-        /// Chu kỳ quét hiện tại tính bằng phút (VD: 30, 60, 240, 1440, 43200).
-        /// Hỗ trợ admin thống kê và debug mà không cần tính ngược từ NextCrawlAt.
+        /// Current crawl interval in minutes (e.g. 30, 60, 240, 1440, 43200).
+        /// Helps the Admin with statistics and debugging without deriving it from NextCrawlAt.
         /// </summary>
         public int CrawlIntervalMinutes { get; set; } = 1440;
     }

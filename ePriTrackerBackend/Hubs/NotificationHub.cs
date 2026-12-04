@@ -10,14 +10,14 @@ using ePriTrackerBackend.Services.Auth;
 namespace ePriTrackerBackend.Hubs
 {
     /// <summary>
-    /// Kênh realtime cho chuông thông báo (/hubs/notifications). Chỉ server gửi xuống, trình duyệt không gọi lên.
-    /// Đăng nhập bằng JWT gửi qua query "access_token" (WebSocket không đặt được header). SignalR định danh người dùng
-    /// theo claim NameIdentifier = UserId nên <see cref="SignalRNotificationPublisher"/> gửi đúng người.
+    /// Realtime channel for the notification bell (/hubs/notifications). Server-to-client only; the browser never calls up.
+    /// Authenticated with the JWT sent in the "access_token" query (WebSocket cannot set headers). SignalR identifies users
+    /// by the NameIdentifier claim = UserId, so <see cref="SignalRNotificationPublisher"/> reaches the right person.
     /// </summary>
     [Authorize]
     public class NotificationHub(ePriTrackerContext db, NotificationConnectionRegistry connections) : Hub
     {
-        /// <summary>Tên sự kiện trình duyệt lắng nghe: "thông báo của bạn vừa thay đổi" → tự gọi API tải lại số chưa đọc.</summary>
+        /// <summary>Event name the browser listens to: "your notifications just changed" → it calls the API to reload the unread count.</summary>
         public const string NotificationsChangedEvent = "notificationsChanged";
 
         public const string Path = "/hubs/notifications";
@@ -126,7 +126,7 @@ namespace ePriTrackerBackend.Hubs
         }
     }
 
-    /// <summary>Gửi tín hiệu (không kèm nội dung) tới mọi kết nối của những người dùng này.</summary>
+    /// <summary>Sends a signal (without content) to every connection of these users.</summary>
     public sealed class SignalRNotificationPublisher : INotificationPublisher
     {
         private readonly IHubContext<NotificationHub> _hub;

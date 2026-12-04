@@ -12,22 +12,22 @@ namespace ePriTrackerBackend.Models.Entities
         public Guid UserId { get; set; }
 
         /// <summary>
-        /// Liên kết đến sản phẩm để khi user click vào thông báo sẽ mở ra trang chi tiết.
-        /// (Có thể null nếu sau này bạn làm tính năng thông báo chung từ hệ thống)
+        /// Link to the product so clicking the notification opens the detail page.
+        /// (Can be null for future system-wide notifications.)
         /// </summary>
         public Guid? ProductId { get; set; }
 
         /// <summary>
-        /// Loại thông báo (<see cref="NotificationTypes"/>) – FE dựa vào đây + <see cref="Data"/> để dựng câu theo ngôn ngữ đang chọn.
-        /// Null với thông báo rất cũ không suy được loại. Migration AddTypeAndDataToNotification.
+        /// Notification type (<see cref="NotificationTypes"/>) – the FE uses it + <see cref="Data"/> to build the sentence in the selected language.
+        /// Null for very old notifications whose type cannot be inferred. Migration AddTypeAndDataToNotification.
         /// </summary>
         [MaxLength(50)]
         public string Type { get; set; }
 
-        /// <summary>Tham số của thông báo dạng JSON (vd tên sản phẩm, giá, giá mục tiêu) – không chứa câu chữ.</summary>
+        /// <summary>Notification parameters as JSON (e.g. product name, price, target price) – no sentences.</summary>
         public string Data { get; set; }
 
-        /// <summary>Câu tiếng Anh dựng sẵn – dự phòng khi FE không biết loại thông báo (và cho thông báo cũ).</summary>
+        /// <summary>Pre-built English sentence – fallback when the FE does not know the type (and for old notifications).</summary>
         [Required]
         [MaxLength(255)]
         public string Title { get; set; }
@@ -36,20 +36,20 @@ namespace ePriTrackerBackend.Models.Entities
         public string Content { get; set; }
 
         /// <summary>
-        /// Trạng thái đã đọc hay chưa (để hiển thị chấm đỏ trên quả chuông)
+        /// Read status (drives the red dot on the bell)
         /// </summary>
         public bool IsRead { get; set; } = false;
 
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }
 
-    /// <summary>Các loại thông báo. Giữ nguyên chuỗi (lưu dưới DB, FE dùng làm khoá từ điển).</summary>
+    /// <summary>Notification types. Keep the strings unchanged (stored in the DB, used by the FE as dictionary keys).</summary>
     public static class NotificationTypes
     {
-        /// <summary>Giá giảm tới (hoặc dưới) giá mục tiêu của người dùng. Data: productName, price, targetPrice.</summary>
+        /// <summary>The price dropped to (or below) the user's target price. Data: productName, price, targetPrice.</summary>
         public const string TargetReached = "TargetReached";
 
-        /// <summary>Sàn đã gỡ sản phẩm, ngưng cập nhật giá. Data: productName, lastPrice.</summary>
+        /// <summary>The platform removed the product, price updates stopped. Data: productName, lastPrice.</summary>
         public const string Delisted = "Delisted";
     }
 }

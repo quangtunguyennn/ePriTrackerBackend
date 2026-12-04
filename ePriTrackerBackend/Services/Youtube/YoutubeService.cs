@@ -18,7 +18,7 @@ namespace ePriTrackerBackend.Services.YouTube
         private readonly string _apiKey;
         private readonly ILogger<YouTubeService> _logger;
 
-        // Key lấy từ User Secrets / biến môi trường "YouTubeApiKey"; thiếu → không có video review, trang chi tiết vẫn chạy
+        // The key comes from User Secrets / the "YouTubeApiKey" environment variable; missing → no video reviews, the detail page still works
         public YouTubeService(IConfiguration configuration, ILogger<YouTubeService> logger = null)
         {
             _apiKey = configuration?[ePriTrackerBackend.Extensions.SecretsConfiguration.YouTubeApiKey];
@@ -33,7 +33,7 @@ namespace ePriTrackerBackend.Services.YouTube
             if (string.IsNullOrWhiteSpace(_apiKey))
             {
                 if (Interlocked.Exchange(ref _missingKeyLogged, 1) == 0)
-                    _logger?.LogWarning("Chưa cấu hình YouTubeApiKey (User Secrets / biến môi trường) – tắt video review.");
+                    _logger?.LogWarning("YouTubeApiKey is not configured (User Secrets / environment variable) – video reviews disabled.");
                 return new List<YouTubeVideoDto>();
             }
 
@@ -45,11 +45,11 @@ namespace ePriTrackerBackend.Services.YouTube
 
             var searchListRequest = googleYoutubeService.Search.List("snippet");
             searchListRequest.Q = $"{productName} review đánh giá";
-            searchListRequest.MaxResults = maxResults; // Giới hạn đúng 3 video
+            searchListRequest.MaxResults = maxResults; // Exactly 3 videos
             searchListRequest.Type = "video";
-            searchListRequest.RelevanceLanguage = "vi"; // Ưu tiên video tiếng Việt cho chính xác
+            searchListRequest.RelevanceLanguage = "vi"; // Prefer Vietnamese videos for better relevance
 
-            // 🚀 TỐI ƯU TỐC ĐỘ: Chỉ lấy đúng các field cần thiết từ Google API để giảm payload
+            // 🚀 SPEED: request only the fields we need from the Google API to shrink the payload
             searchListRequest.Fields = "items(id/videoId,snippet(title,thumbnails/high/url))";
 
             var searchListResponse = await searchListRequest.ExecuteAsync();

@@ -23,16 +23,16 @@ using System.Threading.RateLimiting;
 var builder = WebApplication.CreateBuilder(args);
 
 // ==========================================
-// 1. CẤU HÌNH DATABASE
+// 1. DATABASE
 // ==========================================
 builder.Services.AddDbContext<ePriTrackerContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DBConnection")));
 
 // ==========================================
-// 2. CẤU HÌNH AUTHENTICATION (JWT) & CORS
+// 2. AUTHENTICATION (JWT) & CORS
 // ==========================================
-// Khoá JWT lấy từ User Secrets (máy dev) / biến môi trường (server) – thiếu thì dừng ngay với hướng dẫn, thay vì lỗi khó hiểu lúc đăng nhập.
-// Máy dev chưa có khoá → tự sinh và lưu vào User Secrets (không cần bước cài đặt nào – xem SECRETS.md)
+// The JWT key comes from User Secrets (dev machine) / environment variables (server) – if missing, stop right away with instructions instead of a confusing login error.
+// Dev machine without a key → one is generated and saved to User Secrets (no setup step needed – see SECRETS.md)
 SecretsConfiguration.EnsureDevelopmentJwtKey(builder.Configuration, builder.Environment, SecretsConfiguration.UserSecretsPath<Program>());
 var jwtSigningKey = SecretsConfiguration.GetJwtSigningKey(builder.Configuration);
 
@@ -49,7 +49,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
         IssuerSigningKey = new SymmetricSecurityKey(jwtSigningKey)
     };
 
-    // SignalR (WebSocket) không gửi được header Authorization → trình duyệt gửi JWT qua query "access_token", chỉ nhận ở đường dẫn hub
+    // SignalR (WebSocket) cannot send the Authorization header → the browser sends the JWT in the "access_token" query, accepted only on the hub path
     options.Events = new JwtBearerEvents
     {
         OnTokenValidated = ActiveUserJwtValidation.ValidateAsync,
@@ -81,21 +81,21 @@ builder.Services.AddRateLimiter(options =>
 });
 
 // ==========================================
-// 3. ĐĂNG KÝ REPOSITORIES & SERVICES (DI)
+// 3. REPOSITORIES & SERVICES (DI)
 // ==========================================
-builder.Services.AddScraping();             // Telemetry, các sàn TMĐT (Strategy), bộ chọn sàn
-builder.Services.AddRepositories();         // Truy cập DB
-builder.Services.AddApplicationServices();  // Nghiệp vụ, thông báo + điểm vào job Hangfire
-// Đa ngôn ngữ: câu "message" trả cho FE dịch theo Accept-Language (en mặc định, vi) – bản dịch ở Resources/SharedMessages.vi.resx
+builder.Services.AddScraping();             // Telemetry, e-commerce platforms (Strategy), platform resolver
+builder.Services.AddRepositories();         // Database access
+builder.Services.AddApplicationServices();  // Business logic, notifications + Hangfire job entry points
+// Localization: the "message" returned to the FE is translated by Accept-Language (en by default, vi) – translations in Resources/SharedMessages.vi.resx
 builder.Services.AddLocalization(options => options.ResourcesPath = "Resources");
 builder.Services.AddControllers(options => options.Filters.Add<LocalizeMessageFilter>());
 
-// Realtime cho chuông thông báo: hub SignalR + bộ đẩy tín hiệu (NotificationService gọi sau khi lưu thông báo)
+// Realtime notification bell: SignalR hub + signal publisher (NotificationService calls it after saving a notification)
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<INotificationPublisher, SignalRNotificationPublisher>();
 
 // ==========================================
-// 4. CẤU HÌNH HANGFIRE
+// 4. HANGFIRE
 // ==========================================
 builder.Services.AddHangfire(config => config
     .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
@@ -113,7 +113,7 @@ builder.Services.AddMemoryCache();
 builder.Services.AddHangfireServer();
 
 // ==========================================
-// 5. CẤU HÌNH SWAGGER
+// 5. SWAGGER
 // ==========================================
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -161,8 +161,8 @@ app.UseHttpsRedirection();
 app.UseCors("AllowAll");
 app.UseRateLimiter();
 
-// Ngôn ngữ câu chữ (UICulture) của request lấy từ header Accept-Language (FE gửi theo nút EN | VI); lạ/thiếu → tiếng Anh.
-// CHỈ đổi UICulture: Culture (định dạng số/ngày dùng khi cào, parse giá) giữ nguyên như trước, không phụ thuộc người dùng.
+// Request text language (UICulture) comes from the Accept-Language header (sent by the FE EN | VI switch); unknown/missing → English.
+// ONLY UICulture changes: Culture (number/date formats used while scraping and parsing prices) stays as before, independent of the user.
 var serverCulture = System.Globalization.CultureInfo.CurrentCulture;
 var uiCultures = new[] { new System.Globalization.CultureInfo("en"), new System.Globalization.CultureInfo("vi") };
 app.UseRequestLocalization(new RequestLocalizationOptions
@@ -175,13 +175,13 @@ app.UseRequestLocalization(new RequestLocalizationOptions
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Bật Dashboard Hangfire (URL: https://localhost:<port>/hangfire)
+// Hangfire dashboard (URL: https://localhost:<port>/hangfire)
 app.UseHangfireDashboard();
 
 // ==========================================
-// 7. CẤU HÌNH TIMEZONE & ĐĂNG KÝ HANGFIRE JOBS
+// 7. TIME ZONE & HANGFIRE JOBS
 // ==========================================
-// Lấy múi giờ Việt Nam an toàn cho cả Windows và Linux/Docker
+// Get the Vietnam time zone safely on both Windows and Linux/Docker
 TimeZoneInfo vietnamTz;
 try
 {
@@ -192,11 +192,11 @@ catch (TimeZoneNotFoundException)
     vietnamTz = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time");
 }
 
-// Chuyển đổi thời gian UTC hiện tại sang giờ Việt Nam
+// Convert the current UTC time to Vietnam time
 var utcNow = DateTimeOffset.UtcNow;
 var startTime = TimeZoneInfo.ConvertTime(utcNow, vietnamTz);
 
-// 1. Job cào giá Adaptive theo Tier (Kích hoạt quét mẻ sản phẩm đến hạn mỗi 1 phút)
+// 1. Adaptive price job by tier (picks the batch of due products every minute)
 RecurringJob.AddOrUpdate<IPriceCrawlerWorker>(
     "adaptive-price-crawler-job",
     worker => worker.ProcessPendingProductsAsync(CancellationToken.None),
@@ -204,12 +204,12 @@ RecurringJob.AddOrUpdate<IPriceCrawlerWorker>(
     new RecurringJobOptions { TimeZone = vietnamTz }
 );
 
-// 2. Job cũ đã bỏ – xoá khỏi DB Hangfire của máy nào còn (lớp đã xoá → "Could not load type" mỗi lần tới lịch):
-//    giá: thay bằng job theo Tier ở trên; gợi ý: cào khi người dùng mở trang chi tiết (SuggestionService), không chạy ngầm
+// 2. Removed legacy jobs – delete them from the Hangfire DB of any machine that still has them (class deleted → "Could not load type" on every run):
+//    prices: replaced by the tier job above; suggestions: scraped when the user opens the detail page (SuggestionService), not in the background
 RecurringJob.RemoveIfExists("update-prices-job");
 RecurringJob.RemoveIfExists("update-suggestions-job");
 
-// 3. Cache Sự kiện
+// 3. Event cache
 RecurringJob.AddOrUpdate<IEventCacheService>(
     "refresh-event-cache-job",
     service => service.RefreshLiveEventProductsCacheAsync(),
@@ -218,7 +218,7 @@ RecurringJob.AddOrUpdate<IEventCacheService>(
 );
 BackgroundJob.Enqueue<IEventCacheService>(service => service.RefreshLiveEventProductsCacheAsync());
 
-// 4. Đồng bộ sự kiện tự động
+// 4. Auto-published event sync
 RecurringJob.AddOrUpdate<IAutoEventSyncService>(
     "sync-auto-events-job",
     service => service.SyncAllAsync(CancellationToken.None),

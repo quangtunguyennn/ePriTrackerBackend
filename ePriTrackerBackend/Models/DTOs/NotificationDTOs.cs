@@ -2,20 +2,20 @@ using System.Text.Json;
 
 namespace ePriTrackerBackend.Models.DTOs
 {
-    /// <summary>Một thông báo trong chuông. FE dựng câu từ <see cref="Type"/> + <see cref="Data"/>; không biết loại thì dùng Title/Content.</summary>
+    /// <summary>One notification in the bell. The FE builds the sentence from <see cref="Type"/> + <see cref="Data"/>; unknown types use Title/Content.</summary>
     public class NotificationDTO
     {
         public Guid NotificationId { get; set; }
         public string Type { get; set; }
 
-        /// <summary>Tham số (JSON object) – null với thông báo cũ.</summary>
+        /// <summary>Parameters (JSON object) – null for old notifications.</summary>
         public JsonElement? Data { get; set; }
 
         public string Title { get; set; }
         public string Content { get; set; }
         public Guid? ProductId { get; set; }
 
-        /// <summary>Người dùng còn theo dõi sản phẩm này không (false → FE không mở trang sản phẩm).</summary>
+        /// <summary>Whether the user still tracks this product (false → the FE does not open the product page).</summary>
         public bool ProductTracked { get; set; }
 
         public bool IsRead { get; set; }
@@ -28,7 +28,7 @@ namespace ePriTrackerBackend.Models.DTOs
         public List<NotificationDTO> Items { get; set; } = new();
         public int UnreadCount { get; set; }
 
-        /// <summary>Còn thông báo cũ hơn – gọi lại với before = CreatedAt của dòng cuối.</summary>
+        /// <summary>Older notifications exist – call again with before = CreatedAt of the last row.</summary>
         public bool HasMore { get; set; }
     }
 }

@@ -4,13 +4,13 @@ using Microsoft.Extensions.Localization;
 namespace ePriTrackerBackend.Localization
 {
     /// <summary>
-    /// Dịch câu "message" trả cho FE theo ngôn ngữ của request (Accept-Language), khoá là câu tiếng Anh.
-    /// Hỗ trợ câu ghép (vd "Event published successfully! (5 products)"): dịch từng câu, phần có số dùng mẫu "({0} products)".
-    /// Câu không có bản dịch (vd lỗi kèm dữ liệu thô từ sàn) giữ nguyên tiếng Anh.
+    /// Translates the "message" returned to the FE into the request language (Accept-Language); the key is the English sentence.
+    /// Supports compound messages (e.g. "Event published successfully! (5 products)"): each sentence is translated, parts with numbers use the "({0} products)" pattern.
+    /// Sentences without a translation (e.g. errors with raw platform data) stay in English.
     /// </summary>
     public static class MessageTranslator
     {
-        // Tách sau dấu kết câu (. ! ?) + khoảng trắng, hoặc trước "(" của phần ghi chú cuối câu
+        // Split after sentence punctuation (. ! ?) + whitespace, or before the "(" of a trailing note
         private static readonly Regex SentenceBreak = new(@"(?<=[.!?])\s+(?=\S)|\s+(?=\()", RegexOptions.Compiled);
         private static readonly Regex Number = new(@"\d+", RegexOptions.Compiled);
 
@@ -44,7 +44,7 @@ namespace ePriTrackerBackend.Localization
                 return true;
             }
 
-            // Mẫu có số: "(5 products)" → khoá "({0} products)"
+            // Pattern with a number: "(5 products)" → key "({0} products)"
             var numbers = Number.Matches(text).Select(m => m.Value).ToArray();
             if (numbers.Length > 0)
             {

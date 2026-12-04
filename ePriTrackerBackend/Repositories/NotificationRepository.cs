@@ -6,18 +6,18 @@ namespace ePriTrackerBackend.Repositories
 {
     public interface INotificationRepository
     {
-        /// <summary>Mọi thông báo của một người (không theo dõi thay đổi). Sắp xếp/phân trang ở tầng trên (SQLite của test không so sánh được DateTimeOffset).</summary>
+        /// <summary>Every notification of one user (no change tracking). Sorting/paging happens above (the test SQLite cannot compare DateTimeOffset).</summary>
         Task<List<Notification>> GetForUserAsync(Guid userId, CancellationToken cancellationToken = default);
 
         Task<int> CountUnreadAsync(Guid userId, CancellationToken cancellationToken = default);
 
-        /// <summary>Thông báo của đúng người này (có theo dõi để sửa); null nếu không có hoặc của người khác.</summary>
+        /// <summary>A notification of exactly this user (tracked for editing); null if missing or owned by someone else.</summary>
         Task<Notification> FindForUserAsync(Guid notificationId, Guid userId, CancellationToken cancellationToken = default);
 
-        /// <returns>Số thông báo vừa được đánh dấu đã đọc.</returns>
+        /// <returns>Number of notifications just marked as read.</returns>
         Task<int> MarkAllReadAsync(Guid userId, CancellationToken cancellationToken = default);
 
-        /// <summary>Các sản phẩm người này đang theo dõi – để biết thông báo nào còn mở được trang sản phẩm.</summary>
+        /// <summary>Products this user tracks – to know which notifications can still open the product page.</summary>
         Task<HashSet<Guid>> GetTrackedProductIdsAsync(Guid userId, CancellationToken cancellationToken = default);
     }
 

@@ -7,9 +7,9 @@ using Microsoft.Extensions.Localization;
 namespace ePriTrackerBackend.Localization
 {
     /// <summary>
-    /// Bộ lọc chung: phản hồi dạng <c>new { message = "...", ... }</c> → dịch "message" theo Accept-Language của request.
-    /// Controller giữ nguyên câu tiếng Anh; hình dạng JSON không đổi (cùng tên trường, cùng thứ tự). Chỉ xử lý đối tượng ẩn danh
-    /// có thuộc tính string "message" – DTO và dữ liệu khác đi qua nguyên vẹn.
+    /// Global filter: responses shaped like <c>new { message = "...", ... }</c> → "message" is translated by the request's Accept-Language.
+    /// Controllers keep English sentences; the JSON shape does not change (same field names, same order). Only anonymous objects
+    /// with a string "message" property are handled – DTOs and other data pass through untouched.
     /// </summary>
     public sealed class LocalizeMessageFilter : IAsyncResultFilter
     {
@@ -30,7 +30,7 @@ namespace ePriTrackerBackend.Localization
             return next();
         }
 
-        /// <summary>Đối tượng ẩn danh có "message" → Dictionary cùng trường với message đã dịch; còn lại trả nguyên.</summary>
+        /// <summary>Anonymous object with "message" → Dictionary with the same fields and the translated message; anything else is returned as is.</summary>
         public static object Localize(object value, IStringLocalizer localizer)
         {
             var type = value.GetType();

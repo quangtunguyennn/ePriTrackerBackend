@@ -11,28 +11,28 @@ namespace ePriTrackerBackend.Services.PriceCronJob
     public interface IPriceCrawlerWorker
     {
         /// <summary>
-        /// Job "adaptive-price-crawler-job" (mỗi phút): cào các sản phẩm đến hạn theo Tier.
-        /// Filter Hangfire đặt ở interface vì job đăng ký theo interface (Hangfire đọc attribute trên method của kiểu đã đăng ký).
+        /// Job "adaptive-price-crawler-job" (every minute): scrapes due products by tier.
+        /// The Hangfire filters sit on the interface because the job is registered by interface (Hangfire reads attributes on the registered type's method).
         /// </summary>
-        [DisableConcurrentExecution(timeoutInSeconds: 600)] // lượt trước chưa xong → lượt sau chờ, không cào trùng / gửi thông báo trùng
-        [AutomaticRetry(Attempts = 0)]                      // lỗi thì để lượt phút sau làm, không retry dồn
+        [DisableConcurrentExecution(timeoutInSeconds: 600)] // previous run not finished → the next one waits, no duplicate scraping / notifications
+        [AutomaticRetry(Attempts = 0)]                      // on error let the next minute's run handle it, no piled-up retries
         Task ProcessPendingProductsAsync(CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Cào giá theo Tier: mỗi lượt lấy tối đa <see cref="BatchSize"/> sản phẩm đến hạn (NextCrawlAt), cập nhật giá theo đúng quy tắc
-    /// của job cũ (lấy theo lô trước, hết hàng giữ giá, mô tả, giá ban đầu) rồi hẹn lần cào sau theo khoảng cách giá – mục tiêu.
+    /// Tier-based price crawling: each run takes at most <see cref="BatchSize"/> due products (NextCrawlAt), updates prices with the same rules
+    /// as the old job (batch first, keep price when out of stock, description, initial price) then schedules the next crawl by the price–target gap.
     /// </summary>
     public class PriceCrawlerWorker : IPriceCrawlerWorker
     {
         private const int BatchSize = 50;
-        private const int FetchChunkSize = 5; // cào lẻ song song (giới hạn tốc độ theo sàn nằm ở tầng HttpClient)
+        private const int FetchChunkSize = 5; // single scrapes in parallel (per-platform rate limits live in the HttpClient layer)
         private static readonly TimeSpan RetryAfterError = TimeSpan.FromMinutes(30);
 
         /// <summary>
-        /// Sản phẩm bị gỡ (404/410 hoặc Tiki "ngừng kinh doanh"): kiểm tra đủ chừng này lần, cách đều <see cref="NotFoundRecheckInterval"/>
-        /// (0 – 6 – 12 – 18 – 24 giờ), lần cuối đã cách lần đầu ít nhất <see cref="NotFoundWindow"/> → đánh dấu "không còn trên sàn",
-        /// báo người theo dõi và NGƯNG CÀO. Một lần cào được bình thường ở giữa → đếm lại từ đầu. Lỗi khác (mạng, bị chặn) không tính.
+        /// Removed products (404/410 or Tiki "discontinued"): checked this many times, every <see cref="NotFoundRecheckInterval"/>
+        /// (0 – 6 – 12 – 18 – 24 hours), with the last check at least <see cref="NotFoundWindow"/> after the first → flagged "no longer on the platform",
+        /// trackers are notified and scraping STOPS. One normal scrape in between → the count restarts. Other errors (network, blocked) do not count.
         /// </summary>
         public const int NotFoundChecksToDelist = 5;
         public static readonly TimeSpan NotFoundWindow = TimeSpan.FromHours(24);
@@ -70,7 +70,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
             IPlatformBlockTracker blockTracker = null)
         {
             _metrics = metrics ?? NullScraperMetrics.Instance;
-            _blocks = blockTracker ?? new PlatformBlockTracker(); // DI truyền singleton – trạng thái chặn giữ qua các lượt job
+            _blocks = blockTracker ?? new PlatformBlockTracker(); // DI passes a singleton – the block state survives between job runs
             _products = products ?? throw new ArgumentNullException(nameof(products));
             _priceHistory = priceHistory ?? throw new ArgumentNullException(nameof(priceHistory));
             _trackedItems = trackedItems ?? throw new ArgumentNullException(nameof(trackedItems));
@@ -87,14 +87,14 @@ namespace ePriTrackerBackend.Services.PriceCronJob
 
             if (products.Count == 0)
             {
-                _logger.LogDebug("💤 [CRAWLER IDLE] Không có sản phẩm nào đến hạn quét.");
+                _logger.LogDebug("💤 [CRAWLER IDLE] No products due for crawling.");
                 return;
             }
 
-            _logger.LogInformation("🚀 [CRAWLER START] {Count} sản phẩm đến hạn quét.", products.Count);
+            _logger.LogInformation("🚀 [CRAWLER START] {Count} products due for crawling.", products.Count);
 
-            // Sàn hỗ trợ lấy giá theo lô (vd CellphoneS qua API): vài request cho cả lượt.
-            // Sản phẩm không có trong kết quả lô → cào lẻ (JSON-LD / API Tiki) bên dưới.
+            // Platforms with batch price lookup (e.g. CellphoneS via API): a few requests for the whole run.
+            // Products missing from the batch result → scraped one by one (JSON-LD / Tiki API) below.
             var batchResults = await FetchBatchPricesAsync(products, cancellationToken);
 
             int priceChanges = 0, priceDrops = 0, outOfStock = 0, failed = 0, notFound = 0, delisted = 0, paused = 0;
@@ -103,7 +103,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
             for (int c = 0; c < chunks.Count; c++)
             {
                 var chunk = chunks[c];
-                // Sàn đang tạm dừng vì bị chặn (403/429 liên tục) → không gửi request, hẹn lại sau đợt tạm dừng
+                // Platform paused because it keeps blocking (403/429) → send no request, reschedule after the pause
                 var pausedUntil = new Dictionary<Guid, DateTimeOffset>();
                 foreach (var product in chunk.Where(p => !batchResults.ContainsKey(p.ProductId)))
                 {
@@ -121,7 +121,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                 {
                     if (pausedUntil.TryGetValue(product.ProductId, out var resumeAt))
                     {
-                        product.NextCrawlAt = ToVietnamTime(resumeAt); // giữ nguyên giá; không tính là lỗi hay "không còn trên sàn"
+                        product.NextCrawlAt = ToVietnamTime(resumeAt); // keep the price; counts neither as an error nor as "gone from the platform"
                         paused++;
                         continue;
                     }
@@ -132,14 +132,14 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                     {
                         scraped = batch.Product;
                         if (!string.IsNullOrEmpty(batch.PlatformProductId) && batch.PlatformProductId != product.PlatformProductId)
-                            product.PlatformProductId = batch.PlatformProductId; // lần sau khỏi tra mã
+                            product.PlatformProductId = batch.PlatformProductId; // no lookup needed next time
                     }
                     else
                     {
                         (scraped, pageNotFound, blocked) = fetched.GetValueOrDefault(product.ProductId);
                     }
 
-                    // Sàn báo trang không còn (404/410) → đếm thêm một lần kiểm tra, giữ nguyên giá
+                    // The platform says the page is gone (404/410) → count one more check, keep the price
                     if (pageNotFound)
                     {
                         notFound++;
@@ -147,10 +147,10 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                         continue;
                     }
 
-                    // Lỗi mạng / bị chặn / sàn chưa hỗ trợ → giữ nguyên giá, không kết luận là hết hàng; hẹn lại để khỏi chiếm chỗ mỗi phút
+                    // Network error / blocked / unsupported platform → keep the price, do not conclude out of stock; reschedule so it does not take a slot every minute
                     if (scraped == null)
                     {
-                        // Bị chặn và sàn vừa bị tạm dừng → hẹn đúng lúc hết tạm dừng thay vì 30 phút
+                        // Blocked and the platform was just paused → reschedule exactly when the pause ends instead of 30 minutes
                         product.NextCrawlAt = blocked && _blocks.IsPaused(PlatformOf(product.ProductLink), out var blockedUntil)
                             ? ToVietnamTime(blockedUntil)
                             : now.Add(RetryAfterError);
@@ -158,11 +158,11 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                         continue;
                     }
 
-                    product.LastCheckedAt = now; // lấy được dữ liệu từ sàn (dù giá không đổi) – trang Admin dựa vào đây để đếm "lâu không cào được"
+                    product.LastCheckedAt = now; // data was fetched from the platform (even if the price did not change) – the Admin page uses this to count "not scraped for a long time"
                     decimal oldPrice = product.LatestPrice ?? 0;
                     var outcome = ApplyScrapeResult(product, scraped, now);
-                    ApplyDescription(product, scraped); // kết quả lô không có mô tả → giữ bản cũ
-                    ApplyGallery(product, scraped);     // kết quả lô không có ảnh/tính năng nổi bật → giữ bản cũ
+                    ApplyDescription(product, scraped); // batch results have no description → keep the old one
+                    ApplyGallery(product, scraped);     // batch results have no images/key features → keep the old ones
 
                     if (outcome == ScrapeOutcome.PriceChanged)
                     {
@@ -175,7 +175,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                     }
                     if (!product.IsInStock) outOfStock++;
 
-                    // Tiki "ngừng kinh doanh": trang vẫn còn (đã ghi hết hàng ở trên) nhưng tính như một lần "không còn trên sàn"
+                    // Tiki "discontinued": the page still exists (already marked out of stock above) but counts as one "gone from the platform" check
                     if (scraped.IsDiscontinued)
                     {
                         notFound++;
@@ -187,47 +187,47 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                     ScheduleNextCrawl(product, now);
                 }
 
-                // Luôn lưu: dù giá không đổi thì lịch cào (NextCrawlAt) cũng đã đổi
+                // Always save: even if the price did not change, the schedule (NextCrawlAt) did
                 await _unitOfWork.SaveChangesAsync();
-                // Thông báo đã nằm trong DB → báo realtime để chuông trên trình duyệt cập nhật ngay
+                // The notification is in the DB → push a realtime signal so the browser bell updates immediately
                 await _notifications.PublishPendingAsync();
 
-                // Sản phẩm thêm lúc hết hàng vừa có giá lần đầu → đó là giá ban đầu của những ai đang theo dõi
+                // Product added while out of stock just got its first price → that is the initial price for everyone tracking it
                 foreach (var (productId, price) in _firstPrices)
                     await _trackedItems.FillMissingInitialPriceAsync(productId, price);
 
-                // Delay ngẫu nhiên giữa các nhóm để tránh kích hoạt WAF – chỉ khi nhóm này có gửi request lẻ và còn nhóm sau
+                // Random delay between groups to avoid triggering the WAF – only when this group sent single requests and more groups remain
                 if (toFetch.Count > 0 && c < chunks.Count - 1)
                     await Task.Delay(Random.Shared.Next(1500, 3000), cancellationToken);
             }
 
             _logger.LogInformation(
-                "✅ [CRAWLER FINISHED] {Total} sản phẩm ({Batched} lấy theo lô) trong {Seconds:F1}s: {Changed} đổi giá, {Drops} giảm giá, {OutOfStock} hết hàng, {Failed} lỗi, {NotFound} không còn trên sàn ({Delisted} vừa đánh dấu), {Paused} hoãn do sàn đang chặn.",
+                "✅ [CRAWLER FINISHED] {Total} products ({Batched} via batch) in {Seconds:F1}s: {Changed} price changes, {Drops} price drops, {OutOfStock} out of stock, {Failed} failed, {NotFound} gone from the platform ({Delisted} just flagged), {Paused} postponed because the platform is blocking.",
                 products.Count, batchResults.Count, (GetNowVn() - startedAt).TotalSeconds, priceChanges, priceDrops, outOfStock, failed, notFound, delisted, paused);
         }
 
         /// <summary>
-        /// Ghi một lần sàn báo "không còn". Đủ <see cref="NotFoundChecksToDelist"/> lần trải trên ít nhất <see cref="NotFoundWindow"/>
-        /// → đánh dấu, ngưng cào và báo người theo dõi; chưa đủ → hẹn kiểm tra lại sau <see cref="NotFoundRecheckInterval"/>.
+        /// Records one "gone" report from the platform. After <see cref="NotFoundChecksToDelist"/> reports over at least <see cref="NotFoundWindow"/>
+        /// → flag it, stop scraping and notify trackers; otherwise → check again after <see cref="NotFoundRecheckInterval"/>.
         /// </summary>
-        /// <returns>true nếu sản phẩm vừa được đánh dấu "không còn trên sàn".</returns>
+        /// <returns>true if the product was just flagged "gone from the platform".</returns>
         private async Task<bool> RegisterNotFoundAsync(Product product, DateTimeOffset now)
         {
             if (!MarkNotFound(product, now))
             {
-                _logger.LogWarning("🔍 Sàn báo không còn sản phẩm (lần {Count}/{Max}), kiểm tra lại lúc {Next}: {Url}",
+                _logger.LogWarning("🔍 Platform reports the product is gone (check {Count}/{Max}), checking again at {Next}: {Url}",
                     product.NotFoundCount, NotFoundChecksToDelist, product.NextCrawlAt, product.ProductLink);
                 return false;
             }
 
-            _logger.LogWarning("🚫 Sản phẩm không còn trên sàn sau {Count} lần kiểm tra – ngưng cào, báo người theo dõi: {Url}",
+            _logger.LogWarning("🚫 Product gone from the platform after {Count} checks – stopped crawling, notifying trackers: {Url}",
                 product.NotFoundCount, product.ProductLink);
             await _notifications.ProcessDelistedNotificationsAsync(product);
             return true;
         }
 
-        /// <summary>Quy tắc đếm "không còn trên sàn" (hàm thuần để test).</summary>
-        /// <returns>true nếu lần này đủ điều kiện đánh dấu.</returns>
+        /// <summary>Rule for counting "gone from the platform" (pure function for tests).</summary>
+        /// <returns>true if this check meets the conditions to flag the product.</returns>
         public static bool MarkNotFound(Product product, DateTimeOffset now)
         {
             if (product.NotFoundCount <= 0 || product.FirstNotFoundAt == null)
@@ -241,7 +241,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
             {
                 product.IsDelisted = true;
                 product.DelistedAt = now;
-                product.NextCrawlAt = null; // job giá bỏ qua – ngưng cào hẳn
+                product.NextCrawlAt = null; // the price job skips it – crawling stops for good
                 return true;
             }
 
@@ -256,9 +256,9 @@ namespace ePriTrackerBackend.Services.PriceCronJob
         }
 
         /// <summary>
-        /// Phân Tier theo khoảng cách giữa giá hiện tại và giá mục tiêu cao nhất (của mọi người theo dõi), trả về chu kỳ quét.
-        /// 0: đã chạm mục tiêu (30 phút) · 1: cách ≤ 5% hoặc > 50 người theo dõi (1 giờ) · 2: cách ≤ 15% hoặc > 20 người, hoặc chưa ai đặt mục tiêu (1–2 giờ)
-        /// · 3: xa mục tiêu (24 giờ) · 4: không còn ai theo dõi (30 ngày).
+        /// Picks the tier from the gap between the current price and the highest target price (of all trackers) and returns the crawl interval.
+        /// 0: target reached (30 minutes) · 1: within 5% or > 50 trackers (1 hour) · 2: within 15% or > 20 trackers, or no target set (1–2 hours)
+        /// · 3: far from the target (24 hours) · 4: nobody tracks it any more (30 days).
         /// </summary>
         public static (int Tier, int IntervalMinutes) CalculateTier(decimal latestPrice, decimal? maxTargetPrice, int activeTrackers)
         {
@@ -284,23 +284,23 @@ namespace ePriTrackerBackend.Services.PriceCronJob
         }
 
         /// <summary>
-        /// Gom sản phẩm theo sàn có <see cref="IBatchPriceScraper"/> và lấy giá theo lô. Sàn lỗi toàn bộ → bỏ qua (cào lẻ dự phòng).
+        /// Groups products by platforms that have <see cref="IBatchPriceScraper"/> and fetches batch prices. A platform failing entirely → skipped (single scrapes as fallback).
         /// </summary>
-        /// <returns>Kết quả theo ProductId.</returns>
+        /// <returns>Results keyed by ProductId.</returns>
         private async Task<Dictionary<Guid, BatchPriceResult>> FetchBatchPricesAsync(IReadOnlyCollection<Product> products, CancellationToken cancellationToken)
         {
             var results = new Dictionary<Guid, BatchPriceResult>();
 
             var byPlatform = products
                 .Select(p => (Product: p, Scraper: _scrapers.TryResolve(p.ProductLink, out var s) ? s as IBatchPriceScraper : null))
-                // Chưa có ảnh gallery (sản phẩm cũ) → cào lẻ trang sản phẩm một lần để lấy ảnh + tính năng nổi bật
+                // No gallery images yet (older products) → scrape the product page once to get images + key features
                 .Where(x => x.Scraper != null && x.Product.ImageUrls != null)
                 .GroupBy(x => x.Scraper);
 
             foreach (var group in byPlatform)
             {
                 var scraper = group.Key;
-                if (_blocks.IsPaused(scraper.Platform, out _)) continue; // sàn đang chặn → để vòng cào lẻ hoãn các sản phẩm này
+                if (_blocks.IsPaused(scraper.Platform, out _)) continue; // platform is blocking → let the single-scrape loop postpone these products
                 var requests = new List<BatchPriceRequest>();
                 var productsByUrl = new Dictionary<string, List<Product>>(StringComparer.OrdinalIgnoreCase);
 
@@ -327,7 +327,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                     }
 
                     _blocks.RecordSuccess(scraper.Platform);
-                    _logger.LogInformation("📦 {Platform}: {Got}/{Total} sản phẩm lấy giá theo lô.", scraper.Platform, prices.Count, requests.Count);
+                    _logger.LogInformation("📦 {Platform}: {Got}/{Total} products priced via batch.", scraper.Platform, prices.Count, requests.Count);
                     _metrics.Record(new ScrapeRecord
                     {
                         Platform = scraper.Platform,
@@ -340,7 +340,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
                     if (ScrapeErrors.IsBlocked(ex)) RegisterBlocked(scraper.Platform, ex);
-                    _logger.LogWarning(ex, "⚠️ Lấy giá theo lô trên {Platform} lỗi – chuyển sang cào từng sản phẩm.", scraper.Platform);
+                    _logger.LogWarning(ex, "⚠️ Batch price lookup on {Platform} failed – falling back to single product scrapes.", scraper.Platform);
                     _metrics.Record(new ScrapeRecord
                     {
                         Platform = scraper.Platform,
@@ -358,13 +358,13 @@ namespace ePriTrackerBackend.Services.PriceCronJob
 
         private enum ScrapeOutcome { Unchanged, StockChanged, PriceChanged }
 
-        // Sản phẩm có giá lần đầu trong nhóm đang xử lý (xem ApplyScrapeResult)
+        // Products that got their first price in the group being processed (see ApplyScrapeResult)
         private readonly List<(Guid ProductId, decimal Price)> _firstPrices = new();
 
         /// <summary>
-        /// Áp quy tắc đã thống nhất:
-        /// - Hết hàng: GIỮ giá gần nhất, không ghi lịch sử giá, đánh dấu hết hàng (ghi thời điểm). Không tự bỏ theo dõi.
-        /// - Còn hàng: cập nhật giá như cũ, bỏ nhãn hết hàng. Giá thật đầu tiên của sản phẩm thêm lúc chưa có giá → làm giá ban đầu.
+        /// Applies the agreed rules:
+        /// - Out of stock: KEEP the latest price, write no price history, mark out of stock (with timestamp). Never untrack automatically.
+        /// - In stock: update the price as before, remove the out-of-stock label. The first real price of a product added without a price → becomes the initial price.
         /// </summary>
         private ScrapeOutcome ApplyScrapeResult(Product product, ScrapedProduct scraped, DateTimeOffset now)
         {
@@ -377,7 +377,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                 return ScrapeOutcome.StockChanged;
             }
 
-            decimal price = scraped.Price.Value; // IsInStock bảo đảm Price > 0
+            decimal price = scraped.Price.Value; // IsInStock guarantees Price > 0
             var outcome = ScrapeOutcome.Unchanged;
 
             if (!product.IsInStock)
@@ -388,7 +388,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                 outcome = ScrapeOutcome.StockChanged;
             }
 
-            // Thêm lúc chưa có giá (hết hàng) → giá thật đầu tiên là giá ban đầu (giá ban đầu lưu theo từng người ở bảng Item)
+            // Added without a price (out of stock) → the first real price is the initial price (stored per user in the Item table)
             if ((product.LatestPrice ?? 0) <= 0)
                 _firstPrices.Add((product.ProductId, price));
 
@@ -404,8 +404,8 @@ namespace ePriTrackerBackend.Services.PriceCronJob
         }
 
         /// <summary>
-        /// Mô tả mới (đã lọc) khác bản đang lưu → cập nhật (kể cả khi hết hàng). Sàn không trả mô tả → giữ bản cũ.
-        /// Không ghi lịch sử giá, không đổi LastUpdatedAt (đó là thời điểm đổi giá).
+        /// New (sanitized) description differs from the stored one → update it (even when out of stock). Platform returns no description → keep the old one.
+        /// No price history is written and LastUpdatedAt is unchanged (that is the price change time).
         /// </summary>
         private static void ApplyDescription(Product product, ScrapedProduct scraped)
         {
@@ -415,9 +415,9 @@ namespace ePriTrackerBackend.Services.PriceCronJob
         }
 
         /// <summary>
-        /// Ảnh gallery và tính năng nổi bật. Sản phẩm chưa từng có (ImageUrls = null – thêm trước khi có tính năng này) được
-        /// cào lẻ trang sản phẩm (không đi theo lô, xem <see cref="FetchBatchPricesAsync"/>) nên nhận luôn kết quả, kể cả rỗng,
-        /// để lần sau quay lại lấy giá theo lô. Đã có rồi → chỉ thay khi trang trả dữ liệu mới (kết quả lô luôn rỗng → giữ bản cũ).
+        /// Gallery images and key features. Products that never had them (ImageUrls = null – added before this feature) are
+        /// scraped one by one (not via batch, see <see cref="FetchBatchPricesAsync"/>) so they take the result, even if empty,
+        /// and go back to batch pricing next time. Already present → replaced only when the page returns new data (batch results are always empty → keep the old ones).
         /// </summary>
         public static void ApplyGallery(Product product, ScrapedProduct scraped)
         {
@@ -430,20 +430,20 @@ namespace ePriTrackerBackend.Services.PriceCronJob
         }
 
         /// <summary>
-        /// Chọn đúng sàn theo link rồi lấy dữ liệu hiện tại. Link không thuộc sàn nào / không có ID / lỗi mạng → Product null (bỏ qua);
-        /// sàn trả 404/410 → NotFound = true (sản phẩm có thể đã bị gỡ); 403/429 → Blocked = true (ghi vào bộ theo dõi chặn theo sàn).
+        /// Picks the platform from the link and fetches the current data. Link of no known platform / no ID / network error → Product null (skipped);
+        /// platform returns 404/410 → NotFound = true (the product may have been removed); 403/429 → Blocked = true (recorded in the per-platform block tracker).
         /// </summary>
         private async Task<(ScrapedProduct Product, bool NotFound, bool Blocked)> FetchCurrentAsync(string productUrl, CancellationToken cancellationToken)
         {
             if (!_scrapers.TryResolve(productUrl, out var scraper) || !scraper.TryNormalizeProductUrl(productUrl, out _))
             {
-                _logger.LogWarning("⚠️ Sàn chưa hỗ trợ hoặc link không hợp lệ: {Url}", productUrl);
+                _logger.LogWarning("⚠️ Unsupported platform or invalid link: {Url}", productUrl);
                 return (null, false, false);
             }
 
             try
             {
-                // Bên trong scraper là Dual-Layer (tất cả chiến lược thất bại → ném lỗi → catch bên dưới trả null)
+                // Inside the scraper is dual-layer (all strategies fail → throws → the catch below returns null)
                 var product = await scraper.GetProductAsync(productUrl, cancellationToken);
                 _blocks.RecordSuccess(scraper.Platform);
                 return (product, false, false);
@@ -452,13 +452,13 @@ namespace ePriTrackerBackend.Services.PriceCronJob
             {
                 if (ScrapeErrors.IsNotFound(ex))
                 {
-                    _blocks.RecordSuccess(scraper.Platform); // sàn vẫn trả lời bình thường (chỉ là trang không còn)
+                    _blocks.RecordSuccess(scraper.Platform); // the platform still answers normally (the page is just gone)
                     return (null, true, false);
                 }
 
                 bool blocked = ScrapeErrors.IsBlocked(ex);
                 if (blocked) RegisterBlocked(scraper.Platform, ex);
-                _logger.LogWarning("⚠️ Không thể lấy dữ liệu từ {Platform} cho link {Url}: {Message}", scraper.Platform, productUrl, ex.Message);
+                _logger.LogWarning("⚠️ Could not fetch data from {Platform} for link {Url}: {Message}", scraper.Platform, productUrl, ex.Message);
                 return (null, false, blocked);
             }
         }
@@ -467,7 +467,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
         {
             if (_blocks.RecordBlocked(platform, ex.Message) && _blocks.IsPaused(platform, out var until))
             {
-                _logger.LogWarning("⛔ {Platform} chặn request liên tục (403/429) – tạm dừng cào sàn này tới {Until:HH:mm dd/MM} (giờ VN).",
+                _logger.LogWarning("⛔ {Platform} keeps blocking requests (403/429) – pausing crawling of this platform until {Until:HH:mm dd/MM} (Vietnam time).",
                     platform, ToVietnamTime(until));
             }
         }

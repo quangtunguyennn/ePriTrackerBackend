@@ -3,8 +3,8 @@
 namespace ePriTrackerBackend.Services
 {
     /// <summary>
-    /// Điểm vào của job Hangfire "refresh-event-cache-job". Giữ nguyên tên/namespace vì Hangfire lưu tên kiểu dưới DB;
-    /// toàn bộ nghiệp vụ nằm ở <see cref="IEventService"/>.
+    /// Entry point of the Hangfire job "refresh-event-cache-job". Keep the name/namespace because Hangfire stores type names in the DB;
+    /// all business logic lives in <see cref="IEventService"/>.
     /// </summary>
     public class EventCacheService : IEventCacheService
     {
