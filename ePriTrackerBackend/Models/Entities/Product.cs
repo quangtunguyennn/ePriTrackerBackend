@@ -18,6 +18,18 @@ namespace ePriTrackerBackend.Models.Entities
 
         public string Description { get; set; }
 
+        /// <summary>
+        /// Ảnh gallery của trang sản phẩm (URL trên CDN của sàn, đúng thứ tự sàn hiển thị, tối đa
+        /// <see cref="ePriTrackerBackend.Scraping.Core.ProductGallery.MaxImages"/>). EF lưu dạng mảng JSON trong một cột. Null = chưa cào được (sản phẩm cũ).
+        /// </summary>
+        public List<string> ImageUrls { get; set; }
+
+        /// <summary>
+        /// "Tính năng nổi bật" sàn công bố (Tiki: highlight; CellphoneS: key selling points), tối đa
+        /// <see cref="ePriTrackerBackend.Scraping.Core.ProductGallery.MaxHighlights"/> câu. Lưu dạng mảng JSON. Null/rỗng = sàn không có.
+        /// </summary>
+        public List<string> Highlights { get; set; }
+
         public Decimal? LatestPrice { get; set; }
         public DateTime? AddedAt { get; set; }
         public DateTimeOffset? LastUpdatedAt { get; set; }

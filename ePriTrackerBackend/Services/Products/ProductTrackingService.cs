@@ -429,6 +429,8 @@ namespace ePriTrackerBackend.Services.Products
                 ProductLink = normalizedLink,
                 ProductName = scraped.Name ?? "Unknown product",
                 ImageURL = scraped.ImageUrl ?? "",
+                ImageUrls = scraped.ImageUrls.ToList(),
+                Highlights = scraped.Highlights.ToList(),
                 Description = ProductDescription.Sanitize(scraped.Description),
                 AddedAt = nowVn.DateTime, // Giờ VN
                 LatestPrice = price,

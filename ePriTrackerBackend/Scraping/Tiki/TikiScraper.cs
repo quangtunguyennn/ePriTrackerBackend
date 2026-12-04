@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ePriTrackerBackend.Scraping.Abstractions;
+using ePriTrackerBackend.Scraping.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -57,11 +58,35 @@ namespace ePriTrackerBackend.Scraping.Tiki
                 Price = GetDecimal(root, "price"),
                 OriginalPrice = GetDecimal(root, "original_price"),
                 ImageUrl = GetString(root, "thumbnail_url"),
+                ImageUrls = ProductGallery.NormalizeImages(GetGalleryImages(root)),
+                Highlights = ProductGallery.NormalizeHighlights(GetHighlights(root)),
                 Description = GetString(root, "description"),
                 Url = TikiUrlParser.NormalizeProductUrl(productId),
                 IsAvailable = ParseInventoryStatus(GetString(root, "inventory_status")),
                 IsDiscontinued = IsDiscontinuedStatus(GetString(root, "inventory_status"))
             };
+        }
+
+        /// <summary>
+        /// API chi tiết Tiki: "images" là mảng object, mỗi phần tử có nhiều cỡ của cùng một ảnh
+        /// (base_url gốc, large_url 1200px, medium_url, thumbnail_url) → lấy large_url, thiếu thì base_url.
+        /// </summary>
+        public static IEnumerable<string> GetGalleryImages(JsonElement root)
+        {
+            if (!root.TryGetProperty("images", out var images) || images.ValueKind != JsonValueKind.Array) yield break;
+            foreach (var image in images.EnumerateArray())
+            {
+                if (image.ValueKind != JsonValueKind.Object) continue;
+                var url = GetString(image, "large_url") ?? GetString(image, "base_url");
+                if (url != null) yield return url;
+            }
+        }
+
+        /// <summary>API chi tiết Tiki: "highlight": { "items": [ "câu 1", ... ] } – "Đặc điểm nổi bật".</summary>
+        public static IEnumerable<string> GetHighlights(JsonElement root)
+        {
+            if (!root.TryGetProperty("highlight", out var highlight) || highlight.ValueKind != JsonValueKind.Object) yield break;
+            foreach (var line in ProductGallery.StringArray(highlight, "items")) yield return line;
         }
 
         /// <summary>"discontinue" / "discontinued" = Tiki ngừng kinh doanh sản phẩm (khác "out_of_stock", "upcoming").</summary>

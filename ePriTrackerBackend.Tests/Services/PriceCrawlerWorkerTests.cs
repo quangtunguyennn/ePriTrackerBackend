@@ -47,11 +47,16 @@ namespace ePriTrackerBackend.Tests.Services
 
         private PriceCrawlerWorker Job() => Job(_scraper);
 
-        /// <summary>Một sản phẩm đang được theo dõi (link sàn giả "fake.vn").</summary>
+        /// <summary>
+        /// Một sản phẩm đang được theo dõi (link sàn giả "fake.vn"), mặc định đã có gallery (ImageUrls = []) như mọi sản phẩm
+        /// sau khi bổ sung; test về sản phẩm cũ đặt ImageUrls = null.
+        /// </summary>
         private Product Tracked(string id, decimal price, bool inStock = true)
         {
             var user = _db.Context.User.FirstOrDefault() ?? _db.AddUser("u@test.vn");
             var product = _db.AddProduct(FakePlatformScraper.Normalized(id), price: price);
+            product.ImageUrls = new List<string>();
+            _db.Context.SaveChanges();
             if (!inStock)
             {
                 product.IsInStock = false;
@@ -60,6 +65,14 @@ namespace ePriTrackerBackend.Tests.Services
             }
             _db.Track(user, product);
             return product;
+        }
+
+        /// <summary>Sản phẩm đã có ảnh gallery → job lấy giá theo lô như bình thường.</summary>
+        private Product WithGallery(Product p)
+        {
+            p.ImageUrls = new List<string> { "https://cdn/a.jpg" };
+            _db.Context.SaveChanges();
+            return p;
         }
 
         private Product Reload(Product p) => _db.Fresh().Product.Single(x => x.ProductId == p.ProductId);
@@ -223,8 +236,8 @@ namespace ePriTrackerBackend.Tests.Services
         [Fact]
         public async Task BatchPrices_UsedFirst_MissingOnesFetchedSingly_PlatformIdSaved()
         {
-            var inBatch = Tracked("1", 1000);
-            var notInBatch = Tracked("2", 500);
+            var inBatch = WithGallery(Tracked("1", 1000));
+            var notInBatch = WithGallery(Tracked("2", 500));
             var batch = new FakeBatchScraper(_scraper);
             batch.Prices[FakePlatformScraper.Normalized("1")] = new BatchPriceResult { Product = new ScrapedProduct { Price = 900 }, PlatformProductId = "131954" };
             _scraper.Products[FakePlatformScraper.Normalized("2")] = new ScrapedProduct { Price = 450 };
@@ -242,7 +255,7 @@ namespace ePriTrackerBackend.Tests.Services
         [Fact]
         public async Task BatchPrices_SendsStoredPlatformId()
         {
-            var product = Tracked("1", 1000);
+            var product = WithGallery(Tracked("1", 1000));
             product.PlatformProductId = "42";
             _db.Context.SaveChanges();
             var batch = new FakeBatchScraper(_scraper);
@@ -251,6 +264,68 @@ namespace ePriTrackerBackend.Tests.Services
             await Job(batch).ProcessPendingProductsAsync();
 
             Assert.Equal("42", Assert.Single(batch.Requests).PlatformProductId);
+        }
+
+        [Fact]
+        public async Task ProductWithoutGallery_SkipsBatchOnce_GetsImagesAndHighlights()
+        {
+            var old = Tracked("1", 1000);
+            old.ImageUrls = null; // thêm trước khi có tính năng gallery
+            _db.Context.SaveChanges();
+            var batch = new FakeBatchScraper(_scraper);
+            batch.Prices[FakePlatformScraper.Normalized("1")] = new BatchPriceResult { Product = new ScrapedProduct { Price = 900 } };
+            _scraper.Products[FakePlatformScraper.Normalized("1")] = new ScrapedProduct
+            {
+                Price = 900,
+                ImageUrls = new[] { "https://cdn/1.jpg", "https://cdn/2.jpg" },
+                Highlights = new[] { "Pin 8000 mAh" }
+            };
+
+            await Job(batch).ProcessPendingProductsAsync();
+
+            var saved = Reload(old);
+            Assert.Empty(batch.Requests);                                  // không đi theo lô
+            Assert.Equal(new[] { FakePlatformScraper.Normalized("1") }, _scraper.RequestedUrls);
+            Assert.Equal(new[] { "https://cdn/1.jpg", "https://cdn/2.jpg" }, saved.ImageUrls);
+            Assert.Equal(new[] { "Pin 8000 mAh" }, saved.Highlights);
+        }
+
+        [Fact]
+        public void ApplyGallery_PageWithoutImages_FirstTime_StoresEmpty_SoBatchIsUsedNextTime()
+        {
+            var product = new Product { ImageUrls = null };
+
+            PriceCrawlerWorker.ApplyGallery(product, new ScrapedProduct { Price = 1 });
+
+            Assert.NotNull(product.ImageUrls);
+            Assert.Empty(product.ImageUrls);
+            Assert.Empty(product.Highlights);
+        }
+
+        [Fact]
+        public void ApplyGallery_EmptyResult_KeepsExistingGallery()
+        {
+            var product = new Product { ImageUrls = new List<string> { "https://cdn/a.jpg" }, Highlights = new List<string> { "Cũ" } };
+
+            PriceCrawlerWorker.ApplyGallery(product, new ScrapedProduct { Price = 1 }); // kết quả lô: không có ảnh
+
+            Assert.Equal(new[] { "https://cdn/a.jpg" }, product.ImageUrls);
+            Assert.Equal(new[] { "Cũ" }, product.Highlights);
+        }
+
+        [Fact]
+        public void ApplyGallery_NewImages_Replace()
+        {
+            var product = new Product { ImageUrls = new List<string> { "https://cdn/a.jpg" }, Highlights = new List<string>() };
+
+            PriceCrawlerWorker.ApplyGallery(product, new ScrapedProduct
+            {
+                ImageUrls = new[] { "https://cdn/b.jpg" },
+                Highlights = new[] { "Mới" }
+            });
+
+            Assert.Equal(new[] { "https://cdn/b.jpg" }, product.ImageUrls);
+            Assert.Equal(new[] { "Mới" }, product.Highlights);
         }
 
         [Fact]
@@ -309,6 +384,26 @@ namespace ePriTrackerBackend.Tests.Services
             await Job().ProcessPendingProductsAsync();
 
             Assert.Equal(new[] { FakePlatformScraper.Normalized("1") }, _scraper.RequestedUrls);
+        }
+
+        [Fact]
+        public async Task NotYetDue_ButNoGallery_CrawledNow_AfterDueProducts()
+        {
+            var old = Tracked("1", 1000);
+            old.ImageUrls = null;                                  // sản phẩm cũ chưa có gallery
+            old.NextCrawlAt = DateTimeOffset.UtcNow.AddHours(5);   // chưa tới lịch giá
+            var due = Tracked("2", 1000);                          // tới lịch thật
+            var notYet = Tracked("3", 1000);
+            notYet.NextCrawlAt = DateTimeOffset.UtcNow.AddHours(1); // đã có gallery, chưa tới lịch → không cào
+            _db.Context.SaveChanges();
+            foreach (var id in new[] { "1", "2", "3" })
+                _scraper.Products[FakePlatformScraper.Normalized(id)] = new ScrapedProduct { Price = 1000, ImageUrls = new[] { "https://cdn/x.jpg" } };
+
+            await Job().ProcessPendingProductsAsync();
+
+            Assert.Equal(new[] { FakePlatformScraper.Normalized("2"), FakePlatformScraper.Normalized("1") }, _scraper.RequestedUrls.OrderBy(u => u == FakePlatformScraper.Normalized("1")));
+            Assert.DoesNotContain(FakePlatformScraper.Normalized("3"), _scraper.RequestedUrls);
+            Assert.Equal(new[] { "https://cdn/x.jpg" }, Reload(old).ImageUrls);
         }
 
         [Fact]

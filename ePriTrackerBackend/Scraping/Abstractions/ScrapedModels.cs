@@ -14,6 +14,13 @@ namespace ePriTrackerBackend.Scraping.Abstractions
         /// <summary>Giá gốc trước giảm. Null khi không có.</summary>
         public decimal? OriginalPrice { get; init; }
         public string ImageUrl { get; init; }
+
+        /// <summary>Ảnh gallery (đã chuẩn hoá qua ProductGallery). Rỗng khi sàn/nguồn dữ liệu không có – nơi lưu giữ bản cũ.</summary>
+        public IReadOnlyList<string> ImageUrls { get; init; } = Array.Empty<string>();
+
+        /// <summary>"Tính năng nổi bật" (đã chuẩn hoá). Rỗng khi sàn không có.</summary>
+        public IReadOnlyList<string> Highlights { get; init; } = Array.Empty<string>();
+
         public string Description { get; init; }
         /// <summary>Link đầy đủ tới trang sản phẩm. Chuỗi rỗng khi không có.</summary>
         public string Url { get; init; }

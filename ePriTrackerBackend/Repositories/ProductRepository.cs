@@ -59,12 +59,15 @@ namespace ePriTrackerBackend.Repositories
             var schedule = await _context.Product
                 .AsNoTracking()
                 .Where(p => p.ActiveTrackersCount > 0 && p.NextCrawlAt != null && !p.IsDelisted) // đã gỡ khỏi sàn → ngưng cào
-                .Select(p => new { p.ProductId, p.NextCrawlAt })
+                .Select(p => new { p.ProductId, p.NextCrawlAt, NeedsGallery = p.ImageUrls == null })
                 .ToListAsync(cancellationToken);
 
+            // Sản phẩm chưa từng có ảnh gallery (thêm trước khi có tính năng này) coi như đến hạn ngay để bổ sung một lần;
+            // xếp SAU các sản phẩm thật sự tới lịch để không làm chậm cập nhật giá.
             var dueIds = schedule
-                .Where(s => s.NextCrawlAt <= now)
-                .OrderBy(s => s.NextCrawlAt)
+                .Where(s => s.NextCrawlAt <= now || s.NeedsGallery)
+                .OrderBy(s => s.NextCrawlAt <= now ? 0 : 1)
+                .ThenBy(s => s.NextCrawlAt)
                 .Take(take)
                 .Select(s => s.ProductId)
                 .ToList();

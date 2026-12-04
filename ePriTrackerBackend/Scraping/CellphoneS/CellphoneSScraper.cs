@@ -30,6 +30,23 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         /// <summary>"Tính năng nổi bật" + bài viết chi tiết. Máy cũ / sản phẩm ngừng bán không có 2 khối này.</summary>
         public const string DescriptionXPath = "//div[@id='cpsKsp'] | //div[@id='cpsContentSEO']";
 
+        /// <summary>Thuộc tính HtmlJsonLdFetchStrategy gắn thêm: mảng URL ảnh gallery (JSON-LD chỉ có 1 ảnh nhỏ 200px).</summary>
+        public const string GalleryField = "x-galleryImages";
+
+        /// <summary>
+        /// Gallery trang sản phẩm (khảo sát 03/12/2026): mỗi slide là div.spotlight, data-src = URL ảnh gốc, đúng thứ tự hiển thị.
+        /// </summary>
+        public static readonly HtmlListField GalleryList = new("//div[contains(concat(' ', normalize-space(@class), ' '), ' spotlight ')][@data-src]", "data-src");
+
+        /// <summary>Thuộc tính HtmlJsonLdFetchStrategy gắn thêm: mảng câu "Tính năng nổi bật".</summary>
+        public const string HighlightsField = "x-highlights";
+
+        /// <summary>
+        /// "Tính năng nổi bật": giao diện mới div.key-selling-points &gt; ul &gt; li (03/12/2026); giao diện cũ #cpsKsp giữ làm dự phòng.
+        /// </summary>
+        public static readonly HtmlListField HighlightsList = new(
+            "//div[contains(concat(' ', normalize-space(@class), ' '), ' key-selling-points ')]//li | //div[@id='cpsKsp']//li");
+
         private readonly IHybridFetcher _fetcher;
         private readonly ICellphoneSApi _api;
         private readonly ILogger<CellphoneSScraper> _logger;
@@ -174,6 +191,8 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                 Name = GetString(product, "name"),
                 Price = offer is JsonElement o ? ParsePrice(o) : null,
                 ImageUrl = GetImage(product),
+                ImageUrls = GalleryImages(product),
+                Highlights = ProductGallery.NormalizeHighlights(ProductGallery.StringArray(product, HighlightsField)),
                 Description = GetString(product, DescriptionHtmlField) ?? GetString(product, "description"),
                 Url = url,
                 IsAvailable = offer is JsonElement a ? ParseAvailability(GetString(a, "availability")) : null
@@ -208,6 +227,13 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             else if (p.ValueKind != JsonValueKind.String || !decimal.TryParse(p.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out value)) return null;
 
             return value > 0 ? value : null;
+        }
+
+        /// <summary>Ảnh gallery từ HTML; trang không có gallery (đổi giao diện) → ảnh trong JSON-LD.</summary>
+        public static List<string> GalleryImages(JsonElement product)
+        {
+            var gallery = ProductGallery.NormalizeImages(ProductGallery.StringArray(product, GalleryField));
+            return gallery.Count > 0 ? gallery : ProductGallery.NormalizeImages(ProductGallery.JsonLdImages(product));
         }
 
         // "image" có thể là chuỗi, mảng chuỗi, hoặc ImageObject { url }

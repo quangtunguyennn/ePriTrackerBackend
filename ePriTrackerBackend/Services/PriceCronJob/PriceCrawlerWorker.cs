@@ -162,6 +162,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                     decimal oldPrice = product.LatestPrice ?? 0;
                     var outcome = ApplyScrapeResult(product, scraped, now);
                     ApplyDescription(product, scraped); // kết quả lô không có mô tả → giữ bản cũ
+                    ApplyGallery(product, scraped);     // kết quả lô không có ảnh/tính năng nổi bật → giữ bản cũ
 
                     if (outcome == ScrapeOutcome.PriceChanged)
                     {
@@ -292,7 +293,8 @@ namespace ePriTrackerBackend.Services.PriceCronJob
 
             var byPlatform = products
                 .Select(p => (Product: p, Scraper: _scrapers.TryResolve(p.ProductLink, out var s) ? s as IBatchPriceScraper : null))
-                .Where(x => x.Scraper != null)
+                // Chưa có ảnh gallery (sản phẩm cũ) → cào lẻ trang sản phẩm một lần để lấy ảnh + tính năng nổi bật
+                .Where(x => x.Scraper != null && x.Product.ImageUrls != null)
                 .GroupBy(x => x.Scraper);
 
             foreach (var group in byPlatform)
@@ -410,6 +412,21 @@ namespace ePriTrackerBackend.Services.PriceCronJob
             string description = ProductDescription.Sanitize(scraped.Description);
             if (description.Length > 0 && description != product.Description)
                 product.Description = description;
+        }
+
+        /// <summary>
+        /// Ảnh gallery và tính năng nổi bật. Sản phẩm chưa từng có (ImageUrls = null – thêm trước khi có tính năng này) được
+        /// cào lẻ trang sản phẩm (không đi theo lô, xem <see cref="FetchBatchPricesAsync"/>) nên nhận luôn kết quả, kể cả rỗng,
+        /// để lần sau quay lại lấy giá theo lô. Đã có rồi → chỉ thay khi trang trả dữ liệu mới (kết quả lô luôn rỗng → giữ bản cũ).
+        /// </summary>
+        public static void ApplyGallery(Product product, ScrapedProduct scraped)
+        {
+            bool firstTime = product.ImageUrls == null;
+            if (firstTime || (scraped.ImageUrls.Count > 0 && !scraped.ImageUrls.SequenceEqual(product.ImageUrls)))
+                product.ImageUrls = scraped.ImageUrls.ToList();
+
+            if (firstTime || (scraped.Highlights.Count > 0 && !scraped.Highlights.SequenceEqual(product.Highlights ?? new List<string>())))
+                product.Highlights = scraped.Highlights.ToList();
         }
 
         /// <summary>
