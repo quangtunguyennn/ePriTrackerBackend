@@ -3,8 +3,8 @@ using ePriTrackerBackend.Scraping.Core;
 namespace ePriTrackerBackend.Tests.Scraping
 {
     /// <summary>
-    /// HTML mẫu tự viết, mô phỏng đúng các dạng gặp khi khảo sát CellphoneS (20/10/2026):
-    /// trang sản phẩm có Offer; trang danh mục có AggregateOffer.
+    /// Hand-written sample HTML reproducing the forms seen while surveying CellphoneS (20/10/2026):
+    /// product pages have an Offer; category pages have an AggregateOffer.
     /// </summary>
     public class JsonLdProductReaderTests
     {

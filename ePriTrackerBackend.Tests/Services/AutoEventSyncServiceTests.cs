@@ -10,7 +10,7 @@ namespace ePriTrackerBackend.Tests.Services
 {
     public class AutoEventSyncServiceTests : IDisposable
     {
-        // "Bây giờ" thật (làm tròn giây): MemoryCache hết hạn theo đồng hồ thật – mốc cố định trong quá khứ làm cache hết hạn ngay
+        // Real "now" (rounded to seconds): MemoryCache expires by the real clock – a fixed point in the past would expire the cache immediately
         private static readonly DateTimeOffset Now = TruncateToSecond(DateTimeOffset.UtcNow);
 
         private static DateTimeOffset TruncateToSecond(DateTimeOffset t) => new(t.Ticks - t.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
@@ -81,13 +81,13 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.All(events, e => { Assert.True(e.IsPublished); Assert.Equal("CellphoneS", e.Platform); });
 
             var deal = events[0];
-            Assert.Equal(Now + AutoEventSyncService.RollingLifetime, deal.EndsAt); // không có giờ kết thúc → hạn cuốn chiếu
+            Assert.Equal(Now + AutoEventSyncService.RollingLifetime, deal.EndsAt); // no end time → rolling deadline
             Assert.False(deal.EndsAtIsExact);
             var flash = events[1];
             Assert.Equal(Now.AddHours(2), flash.EndsAt);
             Assert.True(flash.EndsAtIsExact);
-            Assert.Equal("https://cdn/1.png", flash.ImageUrl); // ảnh sự kiện = ảnh sản phẩm đầu tiên
-            Assert.Equal(new[] { "https://cdn/1.png", "https://cdn/2.png", "https://cdn/3.png", "https://cdn/4.png" }, flash.PreviewImageUrls); // 5 sản phẩm → lấy 4
+            Assert.Equal("https://cdn/1.png", flash.ImageUrl); // event image = first product image
+            Assert.Equal(new[] { "https://cdn/1.png", "https://cdn/2.png", "https://cdn/3.png", "https://cdn/4.png" }, flash.PreviewImageUrls); // 5 products → 4 taken
 
             Assert.True(_cache.TryGetValue(EventService.LiveProductsCacheKey(flash.EventId), out List<LiveEventProductDTO>? cached));
             Assert.Equal(5, cached!.Count);
@@ -98,7 +98,7 @@ namespace ePriTrackerBackend.Tests.Services
         [Fact]
         public async Task EventWithOwnBanner_ShowsBanner_NoProductGrid()
         {
-            // GearVN: mỗi chương trình có banner 16:9 riêng → không ghép lưới ảnh sản phẩm
+            // GearVN: each promotion has its own 16:9 banner → no product image grid
             var withBanner = Flash();
             _source.Events = new() { new ScrapedEvent { Title = withBanner.Title, Url = withBanner.Url, EndsAt = withBanner.EndsAt, Products = withBanner.Products,
                                                         ImageUrl = "https://cdn.gearvn.com/banner.jpg", ImageIsBanner = true } };
@@ -121,7 +121,7 @@ namespace ePriTrackerBackend.Tests.Services
             await Service().SyncPlatformAsync("CellphoneS");
 
             var stored = _db.Fresh().Event.Single();
-            Assert.Equal(firstId, stored.EventId); // không tạo bản trùng → link người dùng đang mở vẫn dùng được
+            Assert.Equal(firstId, stored.EventId); // no duplicate is created → links users have open still work
             Assert.Equal(Now.AddMinutes(15) + AutoEventSyncService.RollingLifetime, stored.EndsAt);
         }
 
@@ -132,7 +132,7 @@ namespace ePriTrackerBackend.Tests.Services
             await Service().SyncPlatformAsync("CellphoneS");
             var flashId = _db.Fresh().Event.Single(e => e.Title.StartsWith("FLASH")).EventId;
 
-            // 22h: khung flash sale kết thúc – trang chủ chỉ còn Deal sốc
+            // 22h: the flash sale slot ends – the home page only has the daily deals
             _time.UtcNow = Now.AddHours(2);
             _source.Events = new() { Deal() };
             await Service().SyncPlatformAsync("CellphoneS");
@@ -144,7 +144,7 @@ namespace ePriTrackerBackend.Tests.Services
         [Fact]
         public async Task RollingEventMissingFromOneRead_KeptUntilItExpires()
         {
-            // Nguồn đọc deal thưa hơn (trang chủ 2 giờ/lần) – thiếu một lượt chưa chắc đã kết thúc
+            // The deal source is read less often (home page every 2 hours) – missing one run does not mean it ended
             _source.Events = new() { Deal() };
             await Service().SyncPlatformAsync("CellphoneS");
 
@@ -176,7 +176,7 @@ namespace ePriTrackerBackend.Tests.Services
             _source.Events = new() { Deal() };
             await Service().SyncPlatformAsync("CellphoneS");
 
-            // Lần sau đọc được khối nhưng chỉ 2 sản phẩm hợp lệ (trang tải thiếu?) → giữ bản cũ
+            // Next run reads the block but only 2 valid products (page loaded partially?) → keep the old version
             var broken = Deal();
             _source.Events = new() { new ScrapedEvent { Title = broken.Title, Url = broken.Url, Products = Products(2) } };
             await Service().SyncPlatformAsync("CellphoneS");
@@ -207,7 +207,7 @@ namespace ePriTrackerBackend.Tests.Services
             await Service().SyncAllAsync();
 
             Assert.Contains(_db.Fresh().Event, e => e.EventId == tiki.EventId);
-            Assert.False(await Service().SyncPlatformAsync("Tiki")); // Tiki không có nguồn tự đăng
+            Assert.False(await Service().SyncPlatformAsync("Tiki")); // Tiki has no auto source
         }
     }
 }

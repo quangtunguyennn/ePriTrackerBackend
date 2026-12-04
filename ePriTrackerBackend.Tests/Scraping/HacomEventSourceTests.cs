@@ -38,7 +38,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         private sealed class StubCapture : IPageResponseCapture
         {
             private readonly string? _json;
-            public StubCapture(string? json) => _json = json; // null = trang cũng lỗi
+            public StubCapture(string? json) => _json = json; // null = the page fails too
             public int Calls { get; private set; }
             public string? LastPageUrl { get; private set; }
 
@@ -56,7 +56,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             public override DateTimeOffset GetUtcNow() => Now;
         }
 
-        // Rút gọn từ phản hồi thật GET .../TblProductDeal/get-list (01/11/2026)
+        // Trimmed from the real response of GET .../TblProductDeal/get-list (01/11/2026)
         private const string DealJson = """
             {"success":true,"message":null,"data":[
               {"dealTitle":"Flash Sale Cuối Tuần 31/20/2026","fromDate":"2026-10-31T02:00:00Z","toDate":"2026-11-01T16:30:00Z",
@@ -97,8 +97,8 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal(3290000m, aoc.MarketPrice);
             Assert.Equal(new DateTimeOffset(2026, 11, 1, 16, 30, 0, TimeSpan.Zero), aoc.ToDate);
             Assert.True(aoc.IsActive);
-            Assert.Equal("chuot-logitech-g102", deals[1].Slug); // bỏ dấu "/" thừa
-            Assert.Equal(299000m, deals[1].DealPrice);           // giá dạng chuỗi
+            Assert.Equal("chuot-logitech-g102", deals[1].Slug); // extra "/" removed
+            Assert.Equal(299000m, deals[1].DealPrice);           // price given as a string
             Assert.False(deals[2].IsActive);
 
             Assert.Throws<FormatException>(() => HacomDealParser.Parse(""));
@@ -113,20 +113,20 @@ namespace ePriTrackerBackend.Tests.Scraping
 
             var events = await source.GetLiveEventsAsync();
 
-            var evt = Assert.Single(events); // đã kết thúc / sắp mở bị bỏ
+            var evt = Assert.Single(events); // ended / upcoming ones are dropped
             Assert.Equal("Flash Sale Cuối Tuần 31/20/2026", evt.Title);
             Assert.StartsWith("https://hacom.vn/deal#", evt.Url);
             Assert.Equal(new DateTimeOffset(2026, 11, 1, 16, 30, 0, TimeSpan.Zero), evt.EndsAt);
             Assert.False(evt.ImageIsBanner);
 
-            // Bỏ sản phẩm đã tắt và chưa có giá; sắp theo orderNumber
+            // Disabled products and products without a price are dropped; sorted by orderNumber
             Assert.Equal(new[] { "https://hacom.vn/chuot-logitech-g102", "https://hacom.vn/man-hinh-aoc-24b36xe-moao0269" }, evt.Products.Select(p => p.Url));
             Assert.Equal("https://hacom.vn/media/product/g102.jpg", evt.ImageUrl);
 
             var aoc = evt.Products[1];
             Assert.Equal(1990000m, aoc.Price);
-            Assert.Equal(3290000m, aoc.OriginalPrice); // lấy giá cao nhất giữa giá niêm yết và giá thường
-            Assert.Null(evt.Products[0].OriginalPrice); // không giảm thì không có giá gạch
+            Assert.Equal(3290000m, aoc.OriginalPrice); // takes the higher of the list price and the regular price
+            Assert.Null(evt.Products[0].OriginalPrice); // no discount → no struck-through price
 
             Assert.Equal(HacomEventSource.DealApiUrl, api.LastUri!.ToString());
             Assert.Equal(0, page.Calls);
@@ -193,7 +193,7 @@ namespace ePriTrackerBackend.Tests.Scraping
                 Title = "Flash Sale",
                 FromDate = Now.AddHours(-1),
                 ToDate = Now.AddHours(5),
-                Slug = $"san-pham-{i % 50}", // 10 mã trùng
+                Slug = $"san-pham-{i % 50}", // 10 duplicate IDs
                 Name = $"SP {i}",
                 DealPrice = 100000,
                 IsActive = true,
@@ -207,7 +207,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         }
     }
 
-    /// <summary>Chạy THẬT API deal HACOM và dự phòng mở trang /deal bằng Playwright. Bật bằng EPRI_LIVE_TESTS=1.</summary>
+    /// <summary>Runs the HACOM deal API FOR REAL plus the fallback of opening /deal with Playwright. Enable with EPRI_LIVE_TESTS=1.</summary>
     public class HacomEventLiveTests
     {
         private static bool Live => Environment.GetEnvironmentVariable("EPRI_LIVE_TESTS") == "1";

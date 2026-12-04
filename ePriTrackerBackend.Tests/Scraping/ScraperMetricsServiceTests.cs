@@ -19,7 +19,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         {
             var json = Snapshot(new ScraperMetricsService());
 
-            // Shape cũ của GET /api/admin/metrics/scraper (FE trang Admin đọc các trường này)
+            // Old shape of GET /api/admin/metrics/scraper (the Admin page FE reads these fields)
             Assert.Equal(0, json.GetProperty("TotalRequests").GetInt32());
             Assert.Equal(0, json.GetProperty("HttpClientSuccess").GetInt32());
             Assert.Equal(0, json.GetProperty("PlaywrightSuccess").GetInt32());
@@ -118,7 +118,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal("/p/1", error.Target);
             Assert.Equal("HTTP 429", error.Error);
 
-            // Bộ đếm cũ (/api/admin/metrics/scraper) không bị ảnh hưởng
+            // The old counters (/api/admin/metrics/scraper) are not affected
             Assert.Equal(0, Snapshot(metrics).GetProperty("TotalRequests").GetInt32());
         }
 
@@ -140,25 +140,25 @@ namespace ePriTrackerBackend.Tests.Scraping
         [Fact]
         public async Task AddScraping_WiresMetrics_TikiStrategy_AndResolver()
         {
-            // TikiBrowserService chỉ có DisposeAsync → container phải dispose bất đồng bộ (giống host ASP.NET)
+            // TikiBrowserService only has DisposeAsync → the container must be disposed asynchronously (like the ASP.NET host)
             await using var provider = new ServiceCollection()
-                .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build()) // HacomScraper đọc cấu hình (như host thật)
+                .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build()) // HacomScraper reads configuration (like the real host)
                 .AddLogging()
                 .AddScraping()
                 .BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
 
-            // Ghi ở HybridFetcher và đọc ở MetricsController phải là CÙNG một bộ đếm
+            // Writing in HybridFetcher and reading in MetricsController must use the SAME counter
             Assert.Same(provider.GetRequiredService<IScraperMetrics>(), provider.GetRequiredService<IScraperMetricsReader>());
 
-            // Mỗi sàn có HybridFetcher riêng theo key
+            // Each platform has its own keyed HybridFetcher
             Assert.NotNull(provider.GetRequiredKeyedService<IHybridFetcher>(TikiScraper.PlatformName));
 
-            // Resolver chọn đúng TikiScraper, và TikiScraper cũng chính là nguồn sự kiện (một instance)
+            // The resolver picks TikiScraper, and TikiScraper is also the event source (one instance)
             Assert.True(provider.GetRequiredService<IPlatformScraperResolver>().TryResolve("https://tiki.vn/a-p1.html", out var scraper));
             Assert.IsType<TikiScraper>(scraper);
             Assert.Same(scraper, provider.GetRequiredService<IEventScraper>());
 
-            // Tiki hỗ trợ tìm kiếm (nguồn gợi ý); thiếu cấu hình → không giới hạn tốc độ (giữ hành vi cũ)
+            // Tiki supports search (suggestion source); no configuration → no rate limit (original behaviour)
             Assert.Contains(scraper, provider.GetRequiredService<IPlatformScraperResolver>().SearchablePlatforms);
             Assert.Equal(TimeSpan.Zero, provider.GetRequiredKeyedService<MinIntervalGate>(TikiScraper.PlatformName).MinInterval);
         }

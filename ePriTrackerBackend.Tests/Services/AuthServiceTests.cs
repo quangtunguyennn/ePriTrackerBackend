@@ -103,12 +103,12 @@ namespace ePriTrackerBackend.Tests.Services
 
             var jwt = new JwtSecurityTokenHandler().ReadJwtToken(result.Token);
             var userId = _db.Fresh().User.Single().UserId.ToString();
-            // TrackDeal đọc ClaimTypes.NameIdentifier (bug đã sửa ở bước 1); [Authorize(Roles)] đọc ClaimTypes.Role
+            // TrackDeal reads ClaimTypes.NameIdentifier (bug fixed in step 1); [Authorize(Roles)] reads ClaimTypes.Role
             Assert.Equal(userId, jwt.Claims.Single(c => c.Type == ClaimTypes.NameIdentifier).Value);
             Assert.Equal("a@test.vn", jwt.Claims.Single(c => c.Type == ClaimTypes.Name).Value);
             Assert.Equal("User", jwt.Claims.Single(c => c.Type == ClaimTypes.Role).Value);
             Assert.Equal("ePriTracker", jwt.Issuer);
-            Assert.InRange(jwt.ValidTo, DateTime.UtcNow.AddMinutes(59), DateTime.UtcNow.AddMinutes(61)); // hết hạn sau 60 phút
+            Assert.InRange(jwt.ValidTo, DateTime.UtcNow.AddMinutes(59), DateTime.UtcNow.AddMinutes(61)); // expires after 60 minutes
         }
 
         [Fact]
@@ -175,7 +175,7 @@ namespace ePriTrackerBackend.Tests.Services
 
             Assert.NotNull(result);
             var stored = _db.Fresh().User.Single(u => u.Email == "cu@test.vn");
-            Assert.NotEqual("matkhaucu", stored.Password); // đã được hash lại
+            Assert.NotEqual("matkhaucu", stored.Password); // re-hashed
             Assert.Equal(PasswordCheckResult.Success, _passwords.Verify(stored, "matkhaucu"));
         }
 
@@ -246,9 +246,9 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Theory]
-        [InlineData("plain", "plain", PasswordCheckResult.SuccessRehashNeeded)] // tài khoản cũ
+        [InlineData("plain", "plain", PasswordCheckResult.SuccessRehashNeeded)] // old account
         [InlineData("plain", "khac", PasswordCheckResult.Failed)]
-        [InlineData("abcd1234", "abcd1234", PasswordCheckResult.SuccessRehashNeeded)] // plain text tình cờ là Base64 hợp lệ
+        [InlineData("abcd1234", "abcd1234", PasswordCheckResult.SuccessRehashNeeded)] // plain text that happens to be valid Base64
         [InlineData("plain", "", PasswordCheckResult.Failed)]
         [InlineData("", "plain", PasswordCheckResult.Failed)]
         public void Verify_LegacyAndEdgeCases(string stored, string input, PasswordCheckResult expected)

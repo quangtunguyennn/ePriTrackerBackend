@@ -10,7 +10,7 @@ namespace ePriTrackerBackend.Tests.Services
 
         public void Dispose() => _db.Dispose();
 
-        /// <summary>Không gửi mail thật trong test.</summary>
+        /// <summary>No real email is sent in tests.</summary>
         private sealed class RecordingEmail : IEmailService
         {
             public List<(string Email, string Product, decimal? LastPrice)> Delisted { get; } = new();
@@ -28,21 +28,21 @@ namespace ePriTrackerBackend.Tests.Services
         {
             var alice = _db.AddUser("alice@test.vn");
             var bob = _db.AddUser("bob@test.vn");
-            _db.AddUser("carol@test.vn"); // không theo dõi
+            _db.AddUser("carol@test.vn"); // not tracking
             var product = _db.AddProduct("https://fake.vn/a-p1.html", price: 1500000, name: "Bộ PC GVN Homework i5");
             _db.Track(alice, product);
             _db.Track(bob, product);
             var email = new RecordingEmail();
 
             await new NotificationService(_db.Context, email, NullLogger<NotificationService>.Instance).ProcessDelistedNotificationsAsync(product);
-            await _db.Context.SaveChangesAsync(); // bên gọi (job giá) lưu
+            await _db.Context.SaveChangesAsync(); // the caller (price job) saves
 
             var notifications = _db.Fresh().Notification.ToList();
             Assert.Equal(2, notifications.Count);
             Assert.All(notifications, n =>
             {
                 Assert.Equal(product.ProductId, n.ProductId);
-                // Dữ liệu để giao diện tự dịch + câu tiếng Anh dự phòng
+                // Data for the UI to translate + English fallback sentence
                 Assert.Equal(Models.Entities.NotificationTypes.Delisted, n.Type);
                 using var data = System.Text.Json.JsonDocument.Parse(n.Data);
                 Assert.Equal("Bộ PC GVN Homework i5", data.RootElement.GetProperty("productName").GetString());
@@ -76,7 +76,7 @@ namespace ePriTrackerBackend.Tests.Services
     using ePriTrackerBackend.Tests.Helpers;
     using Microsoft.Extensions.Logging.Abstractions;
 
-    /// <summary>Thông báo chạm giá mục tiêu: dữ liệu có cấu trúc + báo realtime sau khi lưu.</summary>
+    /// <summary>Target price notification: structured data + realtime push after saving.</summary>
     public class TargetReachedNotificationTests : IDisposable
     {
         private readonly TestDb _db = new();
@@ -102,12 +102,12 @@ namespace ePriTrackerBackend.Tests.Services
             var bob = _db.AddUser("bob@test.vn");
             var product = _db.AddProduct("https://fake.vn/a-p1.html", price: 1000000, name: "Chuột G502");
             _db.Track(alice, product, targetPrice: 900000);
-            _db.Track(bob, product, targetPrice: 500000); // chưa chạm mục tiêu
+            _db.Track(bob, product, targetPrice: 500000); // target not reached yet
             var publisher = new RecordingPublisher();
             var service = new NotificationService(_db.Context, new NoEmail(), NullLogger<NotificationService>.Instance, publisher);
 
             await service.ProcessPriceDropNotificationsAsync(product, 850000);
-            Assert.Equal(0, publisher.Calls); // chưa lưu → chưa báo
+            Assert.Equal(0, publisher.Calls); // not saved → not pushed
             await _db.Context.SaveChangesAsync();
             await service.PublishPendingAsync();
 
@@ -122,7 +122,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.Equal("Chuột G502 dropped to 850,000 ₫ (your target: 900,000 ₫).", n.Content);
 
             Assert.Equal(new[] { alice.UserId }, publisher.Users);
-            await service.PublishPendingAsync(); // đã báo rồi → không báo lại
+            await service.PublishPendingAsync(); // already pushed → not pushed again
             Assert.Equal(1, publisher.Calls);
         }
     }

@@ -18,8 +18,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace ePriTrackerBackend.Tests
 {
     /// <summary>
-    /// Dựng DI giống Program.cs (thay SQL Server bằng SQLite) và tạo thử mọi controller + job Hangfire.
-    /// Thiếu đăng ký hoặc sai lifetime (scoped trong singleton) sẽ lỗi ngay ở đây thay vì lúc chạy app.
+    /// Builds DI like Program.cs (SQLite instead of SQL Server) and resolves every controller + Hangfire job.
+    /// A missing registration or a wrong lifetime (scoped inside singleton) fails here instead of at runtime.
     /// </summary>
     public class AppCompositionTests
     {
@@ -34,7 +34,7 @@ namespace ePriTrackerBackend.Tests
                 ["JwtSettings:SecretKey"] = "test-secret-key-phai-du-dai-it-nhat-32-byte!!",
                 ["JwtSettings:Issuer"] = "ePriTracker",
                 ["JwtSettings:Audience"] = "ePriTrackerClient",
-                ["YouTubeApiKey"] = "test-key" // YouTubeService bắt buộc có key (không gọi API trong test)
+                ["YouTubeApiKey"] = "test-key" // YouTubeService requires a key (the API is not called in tests)
             }).Build();
 
             var services = new ServiceCollection()
@@ -61,14 +61,14 @@ namespace ePriTrackerBackend.Tests
             Assert.IsType<EventCacheService>(sp.GetRequiredService<IEventCacheService>());
             Assert.IsType<AutoEventSyncService>(sp.GetRequiredService<IAutoEventSyncService>());
 
-            // Sự kiện: Tiki do Admin quản lý, CellphoneS, HACOM và GearVN tự đăng
+            // Events: Tiki managed by the Admin; CellphoneS, HACOM and GearVN auto-published
             Assert.Equal(TikiScraper.PlatformName, sp.GetRequiredService<IEventScraper>().Platform);
             Assert.Equal(new[] { CellphoneSScraper.PlatformName, ePriTrackerBackend.Scraping.Hacom.HacomScraper.PlatformName, GearvnScraper.PlatformName },
                 sp.GetServices<IAutoEventSource>().Select(s => s.Platform));
-            // Một trình duyệt dùng chung cho render HTML và đọc phản hồi API của trang
+            // One shared browser for rendering HTML and reading the page's API responses
             Assert.Same(sp.GetRequiredService<IPageRenderer>(), sp.GetRequiredService<IPageResponseCapture>());
 
-            // Thêm sàn mới không phải sửa service: resolver tự chọn đúng strategy theo link
+            // Adding a platform does not require changing services: the resolver picks the right strategy from the link
             var resolver = sp.GetRequiredService<IPlatformScraperResolver>();
             Assert.True(resolver.TryResolve("https://tiki.vn/a-p1.html", out var tiki));
             Assert.IsType<TikiScraper>(tiki);
@@ -78,7 +78,7 @@ namespace ePriTrackerBackend.Tests
             Assert.True(resolver.TryResolve("https://gearvn.com/products/logitech-g502-hero", out var gearvn));
             Assert.IsType<GearvnScraper>(gearvn);
 
-            // Gợi ý tìm trên Tiki (API công khai), CellphoneS (GraphQL nội bộ), HACOM, GearVN (HTML trang tìm kiếm); CellphoneS có thêm giá theo lô
+            // Suggestions search Tiki (public API), CellphoneS (internal GraphQL), HACOM, GearVN (search page HTML); CellphoneS also has batch prices
             Assert.Equal(new[] { TikiScraper.PlatformName, CellphoneSScraper.PlatformName, ePriTrackerBackend.Scraping.Hacom.HacomScraper.PlatformName, GearvnScraper.PlatformName },
                 resolver.SearchablePlatforms.Select(p => p.Platform));
             Assert.IsAssignableFrom<IBatchPriceScraper>(cps);
@@ -88,7 +88,7 @@ namespace ePriTrackerBackend.Tests
         [Fact]
         public void HangfireJobInterfaces_KeepNamespace()
         {
-            // Hangfire lưu tên kiểu dưới DB – đổi tên/namespace sẽ làm job đang chờ bị lỗi "Could not load type"
+            // Hangfire stores type names in the DB – renaming the type/namespace makes pending jobs fail with "Could not load type"
             Assert.Equal("ePriTrackerBackend.Services.PriceCronJob.IPriceCrawlerWorker", typeof(IPriceCrawlerWorker).FullName);
             Assert.Equal("ePriTrackerBackend.Services.IEventCacheService", typeof(IEventCacheService).FullName);
             Assert.Equal("ePriTrackerBackend.Services.Events.IAutoEventSyncService", typeof(IAutoEventSyncService).FullName);

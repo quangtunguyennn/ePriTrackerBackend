@@ -9,12 +9,12 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ePriTrackerBackend.Tests.Scraping
 {
-    /// <summary>Ảnh gallery + "tính năng nổi bật": mỗi sàn một kiểu dữ liệu, đưa về cùng một dạng.</summary>
+    /// <summary>Gallery images + "key features": each platform has its own data format, normalised into one shape.</summary>
     public class ProductGalleryTests
     {
         private static JsonElement Json(string raw) => JsonDocument.Parse(raw).RootElement.Clone();
 
-        // ---------- Chuẩn hoá ----------
+        // ---------- Normalisation ----------
 
         [Fact]
         public void NormalizeImages_KeepsOrder_DropsDuplicatesAndInvalid_AddsSchemeToProtocolRelative()
@@ -44,7 +44,7 @@ namespace ePriTrackerBackend.Tests.Scraping
 
             Assert.Equal("Pin 8000 mAh", result[0]);
             Assert.Equal("Chip & RAM", result[1]);
-            Assert.Equal(3, result.Count); // dòng trùng bị bỏ
+            Assert.Equal(3, result.Count); // duplicate lines are dropped
             Assert.Equal(ProductGallery.MaxHighlightLength, result[2].Length);
             Assert.EndsWith("…", result[2]);
         }
@@ -100,7 +100,7 @@ namespace ePriTrackerBackend.Tests.Scraping
                 => Task.FromResult(json);
         }
 
-        // Rút gọn từ trang thật (03/12/2026): slide đầu là "Tính năng nổi bật", các slide sau là ảnh (data-src = ảnh gốc).
+        // Trimmed from the real page (03/12/2026): the first slide is "Tính năng nổi bật" (key features), the following slides are images (data-src = original image).
         private const string CellphoneSHtml =
             "<html><head><script type=\"application/ld+json\">{\"@type\":\"Product\",\"name\":\"Sạc Anker 70W\"," +
             "\"image\":\"https://cdn2.cellphones.com.vn/200x/media/catalog/product/a.png\",\"offers\":{\"@type\":\"Offer\",\"price\":\"990000\"}}</script></head><body>" +
@@ -108,8 +108,8 @@ namespace ePriTrackerBackend.Tests.Scraping
             "<li>Công suất mạnh mẽ 70W</li><li>Hỗ trợ 4 cổng &amp; sạc nhanh</li></ul></div></div>" +
             "<div class=\"swiper-slide\"><div data-src=\"https://cellphones.com.vn/media/catalog/product/a.jpg\" class=\"spotlight flex h-full\"><img src=\"x\"/></div></div>" +
             "<div class=\"swiper-slide\"><div data-src=\"https://cellphones.com.vn/media/catalog/product/b.png\" class=\"spotlight flex h-full\"><img src=\"y\"/></div></div>" +
-            "<div class=\"swiper-slide\"><div data-src=\"https://cellphones.com.vn/media/catalog/product/a.jpg\" class=\"spotlight\"></div></div>" + // bản sao vòng lặp swiper
-            "<div class=\"spotlightx\" data-src=\"https://khac/z.jpg\"></div>" +                                                               // class khác, không lấy
+            "<div class=\"swiper-slide\"><div data-src=\"https://cellphones.com.vn/media/catalog/product/a.jpg\" class=\"spotlight\"></div></div>" + // swiper loop duplicate
+            "<div class=\"spotlightx\" data-src=\"https://khac/z.jpg\"></div>" +                                                               // different class, not taken
             "</body></html>";
 
         private static Task<JsonElement> FetchCellphoneSAsync(string html)

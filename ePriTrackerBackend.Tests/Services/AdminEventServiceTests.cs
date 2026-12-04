@@ -56,7 +56,7 @@ namespace ePriTrackerBackend.Tests.Services
         {
             _source.Events = new() { FlashSale() };
 
-            var result = await Service().SyncNowAsync("hacom"); // không phân biệt hoa thường
+            var result = await Service().SyncNowAsync("hacom"); // case-insensitive
 
             Assert.Equal("HACOM", result.Platform);
             Assert.True(result.LastSync.Success);
@@ -81,7 +81,7 @@ namespace ePriTrackerBackend.Tests.Services
             var afterSync = await service.SyncNowAsync("HACOM");
             Assert.False(Assert.Single(afterSync.Events).IsPublished);
             Assert.Equal(0, afterSync.LastSync.EventsShown);
-            Assert.Empty(await new EventRepository(_db.Fresh()).GetPublishedNewestFirstAsync()); // người dùng không thấy
+            Assert.Empty(await new EventRepository(_db.Fresh()).GetPublishedNewestFirstAsync()); // users do not see it
 
             var shown = await service.SetHiddenAsync(evt.EventId, false);
             Assert.True(shown.IsPublished);

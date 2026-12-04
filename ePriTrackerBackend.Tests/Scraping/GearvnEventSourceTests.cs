@@ -6,12 +6,12 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ePriTrackerBackend.Tests.Scraping
 {
-    /// <summary>HTML mẫu trang /khuyen-mai GearVN: dữ liệu nằm trong payload Next.js (self.__next_f.push) chứ không ở thẻ HTML.</summary>
+    /// <summary>Sample HTML of GearVN's /khuyen-mai page: the data is in the Next.js payload (self.__next_f.push), not in HTML tags.</summary>
     internal static class GearvnPromotionPages
     {
         public static readonly DateTimeOffset Now = new(2026, 11, 1, 5, 0, 0, TimeSpan.Zero);
 
-        // Rút gọn từ payload thật (01/11/2026): chương trình 2 dùng tham chiếu "$45:...:promotions:0:primaryProduct" thay cho sản phẩm trùng
+        // Trimmed from the real payload (01/11/2026): promotion 2 uses the reference "$45:...:promotions:0:primaryProduct" instead of a duplicate product
         private const string Flight = """
             0:["$","div",null,{}]
             45:{"promotions":[
@@ -36,7 +36,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             ]}
             """;
 
-        /// <summary>Payload chia làm 2 đoạn push như trang thật (bộ đọc phải ghép lại trước khi cắt JSON).</summary>
+        /// <summary>Payload split into 2 push chunks like the real page (the parser must join them before cutting the JSON).</summary>
         public static string Page1()
         {
             string flight = Flight.Replace("\r", "");
@@ -61,12 +61,12 @@ namespace ePriTrackerBackend.Tests.Scraping
 
             var miku = promotions[1];
             Assert.Equal("PBK-20260619-0083 · Bàn phím Asus TUF Gaming K3 Gen II Hatsune Miku chỉ còn 990K", miku.Offer);
-            Assert.Null(promotions[0].Offer); // "$undefined" của payload = không có giá trị
+            Assert.Null(promotions[0].Offer); // the payload's "$undefined" = no value
             Assert.Equal(new DateTimeOffset(2026, 12, 31, 16, 59, 0, TimeSpan.Zero), miku.EndAt);
             Assert.Equal(new DateTimeOffset(2026, 10, 19, 17, 0, 0, TimeSpan.Zero), miku.StartAt);
             Assert.Equal("https://cdn.gearvn.com/miku.jpg", miku.BannerUrl);
 
-            // Tham chiếu "$45:...:promotions:0:primaryProduct" → sản phẩm chính của chương trình đầu
+            // Reference "$45:...:promotions:0:primaryProduct" → main product of the first promotion
             Assert.Equal("/products/man-hinh-lg-27gx704a", miku.Products[0].Url);
             Assert.Equal("gift", miku.Products.Last().Role);
             Assert.Equal("Đồng giá 990.000đ", miku.Products.Last().DealLabel);
@@ -98,7 +98,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             public override DateTimeOffset GetUtcNow() => Now;
         }
 
-        /// <summary>Trả HTML theo URL; đếm số request.</summary>
+        /// <summary>Returns HTML by URL; counts requests.</summary>
         private sealed class PagesHandler : HttpMessageHandler
         {
             public Dictionary<string, (HttpStatusCode Status, string Body)> Pages { get; } = new();
@@ -120,12 +120,12 @@ namespace ePriTrackerBackend.Tests.Scraping
             public HttpClient CreateClient(string name) => new(_handler, disposeHandler: false);
         }
 
-        /// <summary>Trang sản phẩm giả: giá theo handle; "man-hinh-c" hết hàng.</summary>
+        /// <summary>Fake product pages: price by handle; "man-hinh-c" is out of stock.</summary>
         private sealed class FakeProductPages : IPlatformScraper
         {
             public List<string> Requested { get; } = new();
 
-            /// <summary>Handle → lỗi ném ra khi đọc trang (vd 404 vì GearVN đã gỡ sản phẩm).</summary>
+            /// <summary>Handle → error thrown when reading the page (e.g. 404 because GearVN removed the product).</summary>
             public Dictionary<string, Exception> Failures { get; } = new();
 
             public string Platform => GearvnScraper.PlatformName;
@@ -172,7 +172,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             var events = await Source().GetLiveEventsAsync();
 
             Assert.Equal(new[] { "https://gearvn.com/khuyen-mai?promotion=gift-manlg-g304", "https://gearvn.com/khuyen-mai?promotion=deal-manasus-k3miku" },
-                events.Select(e => e.Url)); // bỏ chương trình đã kết thúc và chưa bắt đầu
+                events.Select(e => e.Url)); // ended and not-yet-started promotions are dropped
             var miku = events[1];
             Assert.Equal("[Màn hình] Màn hình Asus Oled kèm bàn phím Miku 990K", miku.Title);
             Assert.Equal(new DateTimeOffset(2026, 12, 31, 16, 59, 0, TimeSpan.Zero), miku.EndsAt);
@@ -184,13 +184,13 @@ namespace ePriTrackerBackend.Tests.Scraping
         {
             var miku = (await Source().GetLiveEventsAsync())[1];
 
-            // 8 sản phẩm chính (bỏ quà tặng K3), C hết hàng bị bỏ, lấy tối đa 6
+            // 8 main products (gift K3 skipped), C is out of stock and dropped, at most 6 taken
             Assert.Equal(GearvnEventSource.MaxProductsPerEvent, miku.Products.Count);
             Assert.DoesNotContain(miku.Products, p => p.Url.Contains("k3-miku") || p.Url.EndsWith("man-hinh-c"));
             Assert.Equal("https://gearvn.com/products/man-hinh-lg-27gx704a", miku.Products[0].Url);
             Assert.All(miku.Products, p =>
             {
-                Assert.Equal("Bàn phím Asus TUF Gaming K3 Gen II Hatsune Miku chỉ còn 990K", p.Description); // bỏ mã nội bộ "PBK-… · "
+                Assert.Equal("Bàn phím Asus TUF Gaming K3 Gen II Hatsune Miku chỉ còn 990K", p.Description); // internal code "PBK-… · " removed
                 Assert.Equal(5_000_000m, p.Price);
                 Assert.True(p.IsInStock);
             });
@@ -199,7 +199,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         [Fact]
         public async Task NoOffer_DescriptionFromGift()
         {
-            // Chương trình LG: offer = "$undefined" → mô tả lấy từ quà tặng
+            // LG promotion: offer = "$undefined" → description taken from the gift
             var lg = (await Source().GetLiveEventsAsync())[0];
             Assert.Equal("Gift: Chuột G304", Assert.Single(lg.Products).Description);
         }
@@ -211,14 +211,14 @@ namespace ePriTrackerBackend.Tests.Scraping
             await source.GetLiveEventsAsync();
             int listRequests = _http.Requested.Count, productRequests = _products.Requested.Count;
 
-            await source.GetLiveEventsAsync(); // trong 10 phút → không đọc lại gì
+            await source.GetLiveEventsAsync(); // within 10 minutes → nothing is read again
             Assert.Equal(listRequests, _http.Requested.Count);
             Assert.Equal(productRequests, _products.Requested.Count);
 
-            // Sản phẩm LG nằm ở cả 2 chương trình nhưng chỉ đọc trang 1 lần
+            // The LG product is in both promotions but its page is read only once
             Assert.Single(_products.Requested, u => u.EndsWith("man-hinh-lg-27gx704a"));
 
-            _time.Now += TimeSpan.FromMinutes(11); // hết hạn kết quả → đọc lại danh sách, chi tiết sản phẩm còn hạn (6 giờ) thì dùng lại
+            _time.Now += TimeSpan.FromMinutes(11); // result expired → the list is read again, product details still valid (6 hours) are reused
             await source.GetLiveEventsAsync();
             Assert.True(_http.Requested.Count > listRequests);
             Assert.Equal(productRequests, _products.Requested.Count);
@@ -227,20 +227,20 @@ namespace ePriTrackerBackend.Tests.Scraping
         [Fact]
         public async Task NotFoundProduct_RememberedSixHours_AcrossPromotionsAndSyncs()
         {
-            // Sản phẩm LG nằm trong cả 2 chương trình nhưng GearVN đã gỡ trang (404)
+            // The LG product is in both promotions but GearVN removed its page (404)
             _products.Failures["man-hinh-lg-27gx704a"] = new HttpRequestException("Response status code does not indicate success: 404 (Not Found).", null, HttpStatusCode.NotFound);
             var source = Source();
 
             var events = await source.GetLiveEventsAsync();
-            Assert.Empty(events[0].Products);                                   // chương trình LG không còn sản phẩm hợp lệ
+            Assert.Empty(events[0].Products);                                   // the LG promotion has no valid products left
             Assert.DoesNotContain(events[1].Products, p => p.Url.EndsWith("man-hinh-lg-27gx704a"));
-            Assert.Single(_products.Requested, u => u.EndsWith("man-hinh-lg-27gx704a")); // 2 chương trình, chỉ gọi 1 lần
+            Assert.Single(_products.Requested, u => u.EndsWith("man-hinh-lg-27gx704a")); // 2 promotions, called only once
 
-            _time.Now += TimeSpan.FromMinutes(11);                              // lượt đồng bộ sau
+            _time.Now += TimeSpan.FromMinutes(11);                              // next sync run
             await source.GetLiveEventsAsync();
             Assert.Single(_products.Requested, u => u.EndsWith("man-hinh-lg-27gx704a"));
 
-            _time.Now += GearvnEventSource.NotFoundLifetime;                    // hết 6 giờ → thử lại (phòng khi GearVN mở lại trang)
+            _time.Now += GearvnEventSource.NotFoundLifetime;                    // 6 hours later → retried (in case GearVN restores the page)
             await source.GetLiveEventsAsync();
             Assert.Equal(2, _products.Requested.Count(u => u.EndsWith("man-hinh-lg-27gx704a")));
         }
@@ -248,7 +248,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         [Fact]
         public async Task OtherFailure_RetriedAfterThirtyMinutes()
         {
-            _products.Failures["man-hinh-lg-27gx704a"] = new HttpRequestException("Connection reset"); // lỗi mạng, không có mã trạng thái
+            _products.Failures["man-hinh-lg-27gx704a"] = new HttpRequestException("Connection reset"); // network error, no status code
             var source = Source();
 
             await source.GetLiveEventsAsync();
@@ -256,8 +256,8 @@ namespace ePriTrackerBackend.Tests.Scraping
             await source.GetLiveEventsAsync();
             Assert.Single(_products.Requested, u => u.EndsWith("man-hinh-lg-27gx704a"));
 
-            _products.Failures.Clear();                                          // mạng ổn lại
-            _time.Now += TimeSpan.FromMinutes(20);                              // đã 31 phút từ lần lỗi
+            _products.Failures.Clear();                                          // network is back
+            _time.Now += TimeSpan.FromMinutes(20);                              // 31 minutes since the error
             var events = await source.GetLiveEventsAsync();
             Assert.Equal(2, _products.Requested.Count(u => u.EndsWith("man-hinh-lg-27gx704a")));
             Assert.Single(events[0].Products);
@@ -272,8 +272,8 @@ namespace ePriTrackerBackend.Tests.Scraping
         }
 
         [Theory]
-        [InlineData(HttpStatusCode.Forbidden, "Just a moment...")]          // Cloudflare chặn
-        [InlineData(HttpStatusCode.OK, "<html>Giao diện mới</html>")]      // đổi giao diện → 0 chương trình
+        [InlineData(HttpStatusCode.Forbidden, "Just a moment...")]          // blocked by Cloudflare
+        [InlineData(HttpStatusCode.OK, "<html>Giao diện mới</html>")]      // layout changed → 0 promotions
         public async Task FirstPageUnreadable_Throws_SoSyncKeepsExistingEvents(HttpStatusCode status, string body)
         {
             _http.Pages[GearvnPromotionParser.ListPageUrl(1)] = (status, body);

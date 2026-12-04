@@ -5,15 +5,15 @@ using Microsoft.Playwright;
 namespace ePriTrackerBackend.Tests.Scraping
 {
     /// <summary>
-    /// Chạy script đọc sản phẩm trang sự kiện Tiki (<see cref="TikiBrowserService.EventProductsScript"/>) trong Chromium thật,
-    /// trên HTML mẫu (không cần mạng). Cần trình duyệt Playwright đã cài → bật bằng EPRI_LIVE_TESTS=1 như các test trình duyệt khác.
+    /// Runs the Tiki event page product script (<see cref="TikiBrowserService.EventProductsScript"/>) in a real Chromium,
+    /// on sample HTML (no network). Needs the Playwright browser installed → enable with EPRI_LIVE_TESTS=1 like the other browser tests.
     /// </summary>
     public class TikiEventScriptTests
     {
         private static bool Live => Environment.GetEnvironmentVariable("EPRI_LIVE_TESTS") == "1";
 
-        // Rút gọn từ https://tiki.vn/bo-suu-tap/tupperwear-b14067 (01/11/2026): thẻ <a class="sc-…"> sinh tự động,
-        // link KHÔNG có ".html", giá gốc gạch ngang bằng CSS, nhãn "-20%".
+        // Trimmed from https://tiki.vn/bo-suu-tap/tupperwear-b14067 (01/11/2026): generated <a class="sc-…"> cards,
+        // links WITHOUT ".html", original price struck through with CSS, "-20%" label.
         private const string CollectionPageHtml = """
             <html><body>
               <a href="/khuyen-mai/khac">Xem thêm ưu đãi 50.000 ₫</a>
@@ -33,7 +33,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             </body></html>
             """;
 
-        // Thẻ kiểu cũ (trang /khuyen-mai/ đang chạy tốt) – phải giữ nguyên kết quả
+        // Old-style cards (the /khuyen-mai/ pages that work well) – results must stay the same
         private const string OldStylePageHtml = """
             <html><body>
               <div data-view-id="product_list_item" data-view-content='{"click_data":{"id":111}}'>
@@ -63,16 +63,16 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal(27938088, first.GetProperty("id").GetInt32());
             Assert.Equal("Bộ 4 hộp đựng thực phẩm Tupperware", first.GetProperty("name").GetString());
             Assert.Equal(660000, first.GetProperty("price").GetInt32());
-            Assert.Equal(825000, first.GetProperty("original_price").GetInt32());          // giá gạch ngang
-            Assert.Equal("bo-4-hop-dung-thuc-pham-tupperware-p27938088.html", first.GetProperty("url_path").GetString()); // thêm .html để TikiUrlParser nhận
-            Assert.Equal("https://salt.tikicdn.com/cache/280x280/ts/product/07/2f/hop.jpg", first.GetProperty("thumbnail_url").GetString()); // không phải huy chương Top 10
-            Assert.Equal("https://salt.tikicdn.com/binh.jpg", data[1].GetProperty("thumbnail_url").GetString());                          // thẻ chỉ có 1 ảnh
+            Assert.Equal(825000, first.GetProperty("original_price").GetInt32());          // struck-through price
+            Assert.Equal("bo-4-hop-dung-thuc-pham-tupperware-p27938088.html", first.GetProperty("url_path").GetString()); // .html appended so TikiUrlParser accepts it
+            Assert.Equal("https://salt.tikicdn.com/cache/280x280/ts/product/07/2f/hop.jpg", first.GetProperty("thumbnail_url").GetString()); // not the Top 10 medal
+            Assert.Equal("https://salt.tikicdn.com/binh.jpg", data[1].GetProperty("thumbnail_url").GetString());                          // card with a single image
 
             var second = data[1];
             Assert.Equal(12345678, second.GetProperty("id").GetInt32());
             Assert.Equal(189000, second.GetProperty("price").GetInt32());
             Assert.Equal(189000, second.GetProperty("original_price").GetInt32());
-            Assert.Equal("binh-nuoc-tupperware-eco-p12345678.html", second.GetProperty("url_path").GetString()); // bỏ ?spid=
+            Assert.Equal("binh-nuoc-tupperware-eco-p12345678.html", second.GetProperty("url_path").GetString()); // ?spid= removed
         }
 
         [Fact]
@@ -92,7 +92,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         {
             if (!Live) return;
 
-            // Sản phẩm quảng cáo (Tiki Ads) trên trang TikiVIP / Mom Club: href là link theo dõi //tka.tiki.vn/pixel/...
+            // Sponsored products (Tiki Ads) on the TikiVIP / Mom Club pages: href is a tracking link //tka.tiki.vn/pixel/...
             const string html = """
                 <html><body>
                   <div data-view-id="product_list_item" data-view-content='{"click_data":{"id":275000001}}'>

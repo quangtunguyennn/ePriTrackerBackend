@@ -77,7 +77,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         [Fact]
         public async Task AbsoluteTikiUrl_IsUsedAsIs()
         {
-            // Bug B (đã sửa): trước đây URL tuyệt đối bị ghép thành "https://tiki.vnhttps://tka..." → luôn rơi xuống Playwright
+            // Bug B (fixed): absolute URLs used to be joined into "https://tiki.vnhttps://tka..." → always fell back to Playwright
             var handler = Respond(HttpStatusCode.OK);
             await new TikiHttpFetchStrategy(new StubFactory(handler))
                 .FetchJsonAsync("https://tka.tiki.vn/widget/api/v1/banners-group?group=x", FetchOptions.Default);

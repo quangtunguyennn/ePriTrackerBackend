@@ -72,9 +72,9 @@ namespace ePriTrackerBackend.Tests.Services
         [Fact]
         public async Task UntrackedProduct_AndBrokenOrMissingData_AreFlagged()
         {
-            var other = _db.AddProduct("https://fake.vn/b-p2.html"); // alice không theo dõi
+            var other = _db.AddProduct("https://fake.vn/b-p2.html"); // alice does not track it
             Add(_alice, 1, productId: other.ProductId, data: "not json");
-            Add(_alice, 2, type: null, data: null); // thông báo cũ
+            Add(_alice, 2, type: null, data: null); // old notification
 
             var items = (await Service().GetPageAsync(_alice.UserId, 20, null)).Items;
 
@@ -91,7 +91,7 @@ namespace ePriTrackerBackend.Tests.Services
             var bobs = Add(_bob, 2);
 
             Assert.True(await Service().MarkReadAsync(_alice.UserId, mine.NotificationId));
-            Assert.False(await Service().MarkReadAsync(_alice.UserId, bobs.NotificationId)); // của người khác → như không tồn tại
+            Assert.False(await Service().MarkReadAsync(_alice.UserId, bobs.NotificationId)); // someone else's → treated as missing
 
             using var fresh = _db.Fresh();
             Assert.True(fresh.Notification.Single(n => n.NotificationId == mine.NotificationId).IsRead);

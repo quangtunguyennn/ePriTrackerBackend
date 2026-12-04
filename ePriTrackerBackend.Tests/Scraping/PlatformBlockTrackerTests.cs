@@ -3,7 +3,7 @@ using ePriTrackerBackend.Scraping.Core;
 
 namespace ePriTrackerBackend.Tests.Scraping
 {
-    /// <summary>Sàn trả 403/429 liên tục → tạm dừng cào sàn đó, tăng dần thời gian, thành công một lần là bình thường lại.</summary>
+    /// <summary>Platform keeps returning 403/429 → pause crawling it with growing pauses; one success brings it back to normal.</summary>
     public class PlatformBlockTrackerTests
     {
         private sealed class ManualTime : TimeProvider
@@ -26,7 +26,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.False(tracker.IsPaused("HACOM", out _));
 
             Assert.True(tracker.RecordBlocked("HACOM", "403"));
-            Assert.True(tracker.IsPaused("hacom", out var until)); // không phân biệt hoa thường
+            Assert.True(tracker.IsPaused("hacom", out var until)); // case-insensitive
             Assert.Equal(_time.Now.AddHours(1), until);
         }
 
@@ -38,7 +38,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             tracker.IsPaused("HACOM", out var until);
 
             _time.Now = _time.Now.AddMinutes(10);
-            Assert.False(tracker.RecordBlocked("HACOM", "403")); // request song song cùng nhóm
+            Assert.False(tracker.RecordBlocked("HACOM", "403")); // parallel request of the same group
 
             Assert.True(tracker.IsPaused("HACOM", out var stillUntil));
             Assert.Equal(until, stillUntil);
@@ -54,10 +54,10 @@ namespace ePriTrackerBackend.Tests.Scraping
             foreach (int hours in expectedHours)
             {
                 tracker.IsPaused("HACOM", out var until);
-                _time.Now = until.AddSeconds(1); // hết tạm dừng → job thử lại một request
+                _time.Now = until.AddSeconds(1); // pause over → the job tries one request
                 Assert.False(tracker.IsPaused("HACOM", out _));
 
-                Assert.True(tracker.RecordBlocked("HACOM", "403")); // vẫn bị chặn → tạm dừng ngay
+                Assert.True(tracker.RecordBlocked("HACOM", "403")); // still blocked → paused right away
                 tracker.IsPaused("HACOM", out var next);
                 Assert.Equal(_time.Now.AddHours(hours), next);
             }
@@ -73,7 +73,7 @@ namespace ePriTrackerBackend.Tests.Scraping
 
             Assert.False(tracker.IsPaused("HACOM", out _));
             Assert.Null(tracker.GetStatus("HACOM"));
-            Assert.False(tracker.RecordBlocked("HACOM", "403")); // đếm lại từ đầu
+            Assert.False(tracker.RecordBlocked("HACOM", "403")); // counting starts over
         }
 
         [Fact]

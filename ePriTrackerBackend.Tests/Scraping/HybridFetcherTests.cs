@@ -111,7 +111,7 @@ namespace ePriTrackerBackend.Tests.Scraping
 
             var thrown = await Assert.ThrowsAsync<Exception>(() => Create(metrics, http, browser).FetchJsonAsync("/x"));
 
-            // Giữ nguyên lỗi gốc: ProductController trả ex.Message này cho FE
+            // Keep the original error: ProductController returns this ex.Message to the FE
             Assert.Same(lastError, thrown);
             Assert.Empty(metrics.Successes);
             Assert.Equal(1, metrics.Failures);
@@ -130,7 +130,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             var thrown = await Assert.ThrowsAsync<HttpRequestException>(() => Create(metrics, http, browser).FetchJsonAsync("/api/v2/products/1"));
 
             Assert.Same(notFound, thrown);
-            Assert.Equal(0, browser.Calls); // Playwright cũng chỉ nhận 404 sau ~18 giây
+            Assert.Equal(0, browser.Calls); // Playwright would also just get 404 after ~18 seconds
             Assert.Equal(1, metrics.Failures);
             Assert.False(Assert.Single(metrics.Records).Success);
         }

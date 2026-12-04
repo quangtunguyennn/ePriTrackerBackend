@@ -3,7 +3,7 @@ using ePriTrackerBackend.Scraping.CellphoneS;
 
 namespace ePriTrackerBackend.Tests.Scraping
 {
-    /// <summary>Dữ liệu mẫu rút gọn từ phản hồi thật của api.cellphones.com.vn (khảo sát 22/10/2026).</summary>
+    /// <summary>Sample data trimmed from real api.cellphones.com.vn responses (surveyed 22/10/2026).</summary>
     public class CellphoneSApiParserTests
     {
         private static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement.Clone();
@@ -59,7 +59,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal(new[] { "flashsale_cuoituan1_t7", "flashsale_cuoituan2_cn" }, CellphoneSApiParser.ParseHomeFlashSaleGroupUds(Json(json)));
         }
 
-        // Rút gọn từ cấu hình thật config_hotsale_flashsale (01/11/2026)
+        // Trimmed from the real config_hotsale_flashsale configuration (01/11/2026)
         private const string HotSaleConfig = """
             {"data":{"dynamic_config":{"value_json":{
               "flashSaleHome":{"web":[{"groupUd":"flashsale_cuoituan1_t7"}]},
@@ -109,12 +109,12 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal(new DateTimeOffset(2026, 11, 1, 22, 0, 0, TimeSpan.FromHours(7)), group.ToDate);
             Assert.Equal(new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.FromHours(7)), group.FromDate);
             Assert.Equal(2, group.Items.Count);
-            Assert.Equal(6690000m, group.Items[0].SalePrice);          // giá miền Nam (TP.HCM)
+            Assert.Equal(6690000m, group.Items[0].SalePrice);          // southern price (Ho Chi Minh City)
             Assert.Null(group.Items[0].Note);
-            Assert.Equal(7590000m, group.Items[1].SalePrice);          // thiếu giá miền Nam → miền Bắc
+            Assert.Equal(7590000m, group.Items[1].SalePrice);          // no southern price → northern price
             Assert.Equal("Tặng túi chống sốc", group.Items[1].Note);
 
-            // API báo lỗi → ném (như mọi truy vấn khác); nhóm không có dữ liệu → null
+            // API reports an error → throws (like every other query); group without data → null
             Assert.Throws<InvalidOperationException>(() => CellphoneSApiParser.ParseSaleOffGroup(Json("""{"errors":[{"message":"Unable to process request"}],"data":{"sale_off_group":null}}""")));
             Assert.Null(CellphoneSApiParser.ParseSaleOffGroup(Json("""{"data":{"sale_off_group":null}}""")));
         }

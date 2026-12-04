@@ -39,9 +39,9 @@ namespace ePriTrackerBackend.Tests.Services
             var product = fresh.Product.Single();
             Assert.Equal("https://fake.vn/product-p123.html", product.ProductLink);
             Assert.Equal("iPhone 15", product.ProductName);
-            Assert.Equal(20000000m, fresh.Item.Single().InitialPrice); // giá ban đầu lưu theo người theo dõi
+            Assert.Equal(20000000m, fresh.Item.Single().InitialPrice); // the initial price is stored per tracker
             Assert.Equal(20000000m, product.LatestPrice);
-            Assert.Equal(20000000m, fresh.PriceHistory.Single().Price); // điểm đầu của biểu đồ giá
+            Assert.Equal(20000000m, fresh.PriceHistory.Single().Price); // first point of the price chart
             Assert.Equal("mô tả", product.Description);
             Assert.Single(fresh.Item.Where(i => i.UserId == user.UserId && i.ProductId == product.ProductId));
             Assert.Equal(new[] { "https://fake.vn/product-p123.html" }, _scraper.RequestedUrls);
@@ -71,10 +71,10 @@ namespace ePriTrackerBackend.Tests.Services
 
             var product = _db.Fresh().Product.Single();
             Assert.Equal("Unknown product", product.ProductName);
-            Assert.Null(_db.Fresh().Item.Single().InitialPrice);  // chưa có giá → null (job giá điền khi có giá)
-            Assert.Empty(_db.Fresh().PriceHistory);               // không ghi giá 0 vào lịch sử
+            Assert.Null(_db.Fresh().Item.Single().InitialPrice);  // no price → null (the price job fills it once there is a price)
+            Assert.Empty(_db.Fresh().PriceHistory);               // a price of 0 is never written to history
             Assert.Equal("", product.ImageURL);
-            Assert.False(product.IsInStock); // không có giá → tính là hết hàng, vẫn cho theo dõi
+            Assert.False(product.IsInStock); // no price → counts as out of stock, tracking still allowed
             Assert.NotNull(product.OutOfStockSince);
             Assert.Single(_db.Fresh().Item);
         }
@@ -107,14 +107,14 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Theory]
-        [InlineData("https://other.vn/x-p123.html")]   // sàn chưa hỗ trợ
-        [InlineData("https://fake.vn/khuyen-mai")]     // không có product ID
+        [InlineData("https://other.vn/x-p123.html")]   // unsupported platform
+        [InlineData("https://fake.vn/khuyen-mai")]     // no product ID
         public async Task AddProduct_InvalidLink_ThrowsGenericMessage(string link)
         {
             _db.AddUser("u@test.vn");
 
             var ex = await Assert.ThrowsAsync<Exception>(() => _service.AddProductAsync(link, "u@test.vn"));
-            // Câu chung cho mọi sàn (trước đây là "Link Tiki không hợp lệ..." – sai nghĩa khi có sàn thứ hai)
+            // One message for every platform (previously "Link Tiki không hợp lệ..." – wrong once a second platform existed)
             Assert.Equal("Invalid product link or unsupported platform.", ex.Message);
         }
 
@@ -153,7 +153,7 @@ namespace ePriTrackerBackend.Tests.Services
         public async Task TrackDeal_NormalizesLink_UsesRegularPriceFromProductPage_ThenReportsAlreadyTracking()
         {
             var user = _db.AddUser("u@test.vn");
-            // Giá flash sale 15tr – trang sản phẩm (giá bán thường) là 20tr
+            // Flash sale price 15M – the product page (regular price) says 20M
             var deal = new TrackDealDto { ProductLink = "https://fake.vn/iphone-p123.html?spid=1", ProductName = "iPhone", CurrentPrice = 15000000, ImageURL = "s.jpg" };
 
             Assert.Equal(TrackDealResult.Added, await _service.TrackDealAsync(user.UserId, deal));
@@ -161,8 +161,8 @@ namespace ePriTrackerBackend.Tests.Services
 
             using var fresh = _db.Fresh();
             var product = fresh.Product.Single();
-            Assert.Equal(FakePlatformScraper.Normalized("123"), product.ProductLink); // cùng link với khi thêm bằng tay → không trùng
-            Assert.Equal(20000000m, fresh.Item.Single().InitialPrice); // giá bán thường, không phải giá deal
+            Assert.Equal(FakePlatformScraper.Normalized("123"), product.ProductLink); // same link as when added manually → no duplicate
+            Assert.Equal(20000000m, fresh.Item.Single().InitialPrice); // regular price, not the deal price
             Assert.Equal("iPhone 15", product.ProductName);
             Assert.Single(fresh.Item);
         }
@@ -187,7 +187,7 @@ namespace ePriTrackerBackend.Tests.Services
             var user = _db.AddUser("u@test.vn");
             var deal = new TrackDealDto { ProductLink = "https://fake.vn/sua-p5.html?spid=1", ProductName = "Sữa", CurrentPrice = 90000, ImageURL = "s.jpg" };
 
-            Assert.Equal(TrackDealResult.Added, await _service.TrackDealAsync(user.UserId, deal)); // scraper giả không có p5 → lỗi
+            Assert.Equal(TrackDealResult.Added, await _service.TrackDealAsync(user.UserId, deal)); // the fake scraper has no p5 → error
 
             var product = _db.Fresh().Product.Single();
             Assert.Equal(FakePlatformScraper.Normalized("5"), product.ProductLink);
@@ -320,9 +320,9 @@ namespace ePriTrackerBackend.Tests.Services
         {
             _db.AddUser("a@test.vn");
             _db.AddUser("b@test.vn");
-            await _service.AddProductAsync("https://fake.vn/iphone-p123.html", "a@test.vn"); // giá lúc này 20tr
+            await _service.AddProductAsync("https://fake.vn/iphone-p123.html", "a@test.vn"); // price at this time 20M
 
-            // Job giá cập nhật giá mới, sau đó người thứ hai mới theo dõi (sửa qua chính context của service)
+            // The price job updates the price, then a second user starts tracking (changed through the service's own context)
             _db.Context.Product.Single().LatestPrice = 18000000;
             _db.Context.SaveChanges();
             await _service.AddProductAsync("https://fake.vn/iphone-p123.html", "b@test.vn");
@@ -332,7 +332,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.Equal(20000000m, a.InitialPrice);
             Assert.Equal(18000000m, b.InitialPrice);
             Assert.Equal(18000000m, a.LatestPrice);
-            Assert.Equal("iPhone 15", a.ProductName); // các trường của Product vẫn đủ như trước
+            Assert.Equal("iPhone 15", a.ProductName); // the Product fields are all still there as before
         }
 
         [Fact]

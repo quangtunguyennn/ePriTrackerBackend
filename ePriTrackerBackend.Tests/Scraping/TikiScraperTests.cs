@@ -66,13 +66,13 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal("img.jpg", product.ImageUrl);
             Assert.Equal("mô tả", product.Description);
             Assert.Equal("https://tiki.vn/product-p123.html", product.Url);
-            Assert.Null(product.IsAvailable); // API không trả inventory_status → không kết luận
+            Assert.Null(product.IsAvailable); // the API does not return inventory_status → no conclusion
         }
 
         [Fact]
         public async Task GetProductAsync_ReadsInventoryStatus()
         {
-            // Như sản phẩm mẫu iPhone 11 lúc kiểm tra: "upcoming" nhưng vẫn có giá
+            // Like the sample iPhone 11 at the time of checking: "upcoming" but still priced
             var fetcher = new FakeFetcher(_ => Json("{\"name\":\"Apple iPhone 11\",\"price\":15999000,\"inventory_status\":\"upcoming\"}"));
 
             var product = await Create(fetcher).GetProductAsync("https://tiki.vn/iphone-p184036446.html");
@@ -80,7 +80,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.False(product.IsAvailable);
             Assert.False(product.IsInStock);
             Assert.Equal(15999000m, product.Price);
-            Assert.False(product.IsDiscontinued); // sắp về hàng ≠ ngừng kinh doanh
+            Assert.False(product.IsDiscontinued); // coming soon ≠ discontinued
         }
 
         [Theory]
@@ -96,13 +96,13 @@ namespace ePriTrackerBackend.Tests.Scraping
             var product = await Create(fetcher).GetProductAsync("https://tiki.vn/sp-p1.html");
 
             Assert.Equal(discontinued, product.IsDiscontinued);
-            if (discontinued) Assert.False(product.IsInStock); // vẫn tính là hết hàng như trước
+            if (discontinued) Assert.False(product.IsInStock); // still counted as out of stock as before
         }
 
         [Fact]
         public async Task GetProductAsync_MissingFields_AreNull()
         {
-            // Tầng gọi (AddProduct / PriceCrawler) tự áp giá trị mặc định như code cũ
+            // The caller (AddProduct / PriceCrawler) applies default values like the old code
             var product = await Create(new FakeFetcher(_ => Json("{\"price\":\"không phải số\"}"))).GetProductAsync("https://tiki.vn/x-p1.html");
 
             Assert.Null(product.Name);
@@ -162,7 +162,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         [Fact]
         public async Task GetCurrentEventsAsync_NoEvents_ThrowsWithRawJson()
         {
-            // Hành vi cũ: Admin thấy JSON Tiki trả về ngay trên Swagger/UI để biết bị WAF chặn hay đổi cấu trúc
+            // Original behaviour: the Admin sees Tiki's JSON right in Swagger/UI to know whether the WAF blocked it or the structure changed
             var ex = await Assert.ThrowsAsync<Exception>(() => Create(new FakeFetcher(_ => Json("{\"data\":[]}"))).GetCurrentEventsAsync());
 
             Assert.Equal("Tiki returned: {\"data\":[]}", ex.Message);

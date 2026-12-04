@@ -4,7 +4,7 @@ using ePriTrackerBackend.Scraping.Core;
 
 namespace ePriTrackerBackend.Tests.Scraping
 {
-    /// <summary>Đo thời gian thật với khoảng ngắn; ngưỡng để rộng tay để không chập chờn trên máy chậm.</summary>
+    /// <summary>Measures real time with short intervals; thresholds are generous so slow machines do not make it flaky.</summary>
     public class RateLimitingTests
     {
         private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(200);
@@ -26,7 +26,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             var gate = new MinIntervalGate(Interval);
             var sw = Stopwatch.StartNew();
 
-            for (int i = 0; i < 3; i++) await gate.WaitTurnAsync(); // lần 1 ngay; lần 2, 3 chờ
+            for (int i = 0; i < 3; i++) await gate.WaitTurnAsync(); // 1st call immediate; 2nd and 3rd wait
 
             Assert.True(sw.ElapsedMilliseconds >= 380, $"chỉ mất {sw.ElapsedMilliseconds} ms");
         }

@@ -9,8 +9,8 @@ using Xunit.Abstractions;
 namespace ePriTrackerBackend.Tests.Scraping
 {
     /// <summary>
-    /// Chạy THẬT tìm kiếm trên hacom.vn (mạng + Playwright): trang tìm kiếm nạp kết quả bằng JavaScript nên luôn phải render.
-    /// Đo thời gian lần đầu (khởi động Chromium) và các lần sau. Mặc định bỏ qua; bật bằng EPRI_LIVE_TESTS=1.
+    /// Runs a REAL search on hacom.vn (network + Playwright): the search page loads results with JavaScript so it must always be rendered.
+    /// Measures the first run (Chromium start-up) and later runs. Skipped by default; enable with EPRI_LIVE_TESTS=1.
     /// </summary>
     public class HacomLiveTests
     {
@@ -31,7 +31,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             if (!Live) return;
 
             await using var renderer = new PlaywrightPageRenderer(NullLogger<PlaywrightPageRenderer>.Instance);
-            if (Environment.GetEnvironmentVariable("EPRI_LIVE_DUMP") is { Length: > 0 } dumpPath) // lưu HTML đã render để soi khi bộ đọc sai
+            if (Environment.GetEnvironmentVariable("EPRI_LIVE_DUMP") is { Length: > 0 } dumpPath) // save the rendered HTML to inspect when the parser breaks
                 await File.WriteAllTextAsync(dumpPath, await renderer.RenderAsync(
                     Environment.GetEnvironmentVariable("EPRI_LIVE_DUMP_URL") ?? "https://hacom.vn/tim?q=chu%E1%BB%99t%20logitech%20mx%20master%203s", PageRenderOptions.Search));
 
