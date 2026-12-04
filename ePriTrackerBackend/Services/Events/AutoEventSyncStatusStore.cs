@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 
 namespace ePriTrackerBackend.Services.Events
 {
-    /// <summary>Kết quả lượt đồng bộ gần nhất của một sàn tự đăng (hiện ở trang Admin).</summary>
+    /// <summary>Result of the latest sync run of one auto-publishing platform (shown on the Admin page).</summary>
     public sealed class AutoEventSyncStatus
     {
         public string Platform { get; init; }
@@ -10,17 +10,17 @@ namespace ePriTrackerBackend.Services.Events
         public bool Success { get; init; }
         public long DurationMs { get; init; }
 
-        /// <summary>Số sự kiện sàn trả về (trước khi lọc).</summary>
+        /// <summary>Number of events returned by the platform (before filtering).</summary>
         public int EventsFound { get; init; }
 
-        /// <summary>Số sự kiện đang hiện cho người dùng sau lượt này (đã trừ sự kiện Admin ẩn / dữ liệu đáng ngờ).</summary>
+        /// <summary>Number of events visible to users after this run (excluding events hidden by the Admin / suspicious data).</summary>
         public int EventsShown { get; init; }
 
         public int EventsRemoved { get; init; }
         public string Error { get; init; }
     }
 
-    /// <summary>Lưu kết quả đồng bộ gần nhất theo sàn – singleton, chỉ trong bộ nhớ (mất khi khởi động lại server).</summary>
+    /// <summary>Keeps the latest sync result per platform – singleton, in memory only (lost when the server restarts).</summary>
     public interface IAutoEventSyncStatusStore
     {
         void Set(AutoEventSyncStatus status);

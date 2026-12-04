@@ -3,8 +3,8 @@ using ePriTrackerBackend.Models.Entities;
 namespace ePriTrackerBackend.Models.DTOs
 {
     /// <summary>
-    /// Sản phẩm trong danh sách theo dõi của MỘT người dùng: các trường của <see cref="Product"/> (giữ nguyên tên JSON như trước)
-    /// + giá lúc người này bắt đầu theo dõi và giá mục tiêu (lưu ở bảng Item – mỗi người một giá ban đầu).
+    /// A product in the tracking list of ONE user: the fields of <see cref="Product"/> (same JSON names as before)
+    /// + the price when this user started tracking and the target price (stored in the Item table – one initial price per user).
     /// </summary>
     public class TrackedProductDTO
     {
@@ -13,10 +13,10 @@ namespace ePriTrackerBackend.Models.DTOs
         public string ProductLink { get; set; }
         public string ImageURL { get; set; }
 
-        /// <summary>Ảnh gallery (URL trên CDN của sàn). Rỗng khi chưa cào được – FE dùng ImageURL.</summary>
+        /// <summary>Gallery images (URLs on the platform's CDN). Empty when not scraped yet – the FE uses ImageURL.</summary>
         public List<string> ImageUrls { get; set; } = new();
 
-        /// <summary>"Tính năng nổi bật" của sàn. Rỗng khi sàn không có.</summary>
+        /// <summary>The platform's "key features". Empty when the platform has none.</summary>
         public List<string> Highlights { get; set; } = new();
 
         public string Description { get; set; }
@@ -27,17 +27,17 @@ namespace ePriTrackerBackend.Models.DTOs
         public DateTimeOffset? OutOfStockSince { get; set; }
         public string PlatformProductId { get; set; }
 
-        /// <summary>Sàn đã gỡ sản phẩm – hệ thống ngưng cập nhật giá (LatestPrice là giá cuối cùng ghi nhận).</summary>
+        /// <summary>The platform removed the product – price updates stopped (LatestPrice is the last recorded price).</summary>
         public bool IsDelisted { get; set; }
         public DateTimeOffset? DelistedAt { get; set; }
 
-        /// <summary>Giá lúc người dùng này bắt đầu theo dõi ("Tracked Price"). Null khi lúc đó sản phẩm chưa có giá (hết hàng).</summary>
+        /// <summary>Price when this user started tracking ("Tracked Price"). Null when the product had no price at that time (out of stock).</summary>
         public decimal? InitialPrice { get; set; }
 
-        /// <summary>Giá mong muốn của người dùng (chưa dùng).</summary>
+        /// <summary>The user's desired price (not used yet).</summary>
         public decimal? TargetPrice { get; set; }
 
-        /// <param name="item">Null khi Admin xem sản phẩm mình không theo dõi.</param>
+        /// <param name="item">Null when an Admin views a product they do not track.</param>
         public static TrackedProductDTO From(Product product, Item item) => new TrackedProductDTO
         {
             ProductId = product.ProductId,

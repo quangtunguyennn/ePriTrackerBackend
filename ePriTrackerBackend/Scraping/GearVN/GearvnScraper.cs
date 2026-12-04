@@ -9,16 +9,16 @@ using Microsoft.Extensions.Logging;
 namespace ePriTrackerBackend.Scraping.Gearvn
 {
     /// <summary>
-    /// Strategy cho GearVN: trang sản phẩm có JSON-LD "Product" + một "Offer" (đọc bằng HtmlJsonLdFetchStrategy như HACOM);
-    /// trang tìm kiếm render sẵn trên server (Next.js) → đọc HTML bằng <see cref="SearchResultHtmlParser"/>, không cần Playwright.
-    /// robots.txt cho phép /products và /search (chỉ chặn /api/, giỏ hàng, tài khoản), không có Crawl-delay.
-    /// Trang đứng sau Cloudflare: hiện cho HttpClient qua; bị chặn thì request lỗi → job giữ giá cũ, gợi ý bỏ qua sàn này.
+    /// GearVN strategy: product pages have JSON-LD "Product" + one "Offer" (read with HtmlJsonLdFetchStrategy like HACOM);
+    /// the search page is server-rendered (Next.js) → its HTML is read by <see cref="SearchResultHtmlParser"/>, no Playwright needed.
+    /// robots.txt allows /products and /search (only /api/, cart and account are blocked), no Crawl-delay.
+    /// The site is behind Cloudflare: HttpClient currently gets through; if blocked the request fails → the job keeps the old price, suggestions skip this platform.
     /// </summary>
     public class GearvnScraper : ISearchablePlatformScraper
     {
         public const string PlatformName = "GearVN";
 
-        /// <summary>Trang tìm kiếm (kiểm tra 31/10/2026: /search?q=... trả HTML có sẵn thẻ sản phẩm, giá gốc + giá giảm).</summary>
+        /// <summary>Search page (checked 31/10/2026: /search?q=... returns HTML with product cards, original + discounted price).</summary>
         public const string SearchUrlTemplate = "https://gearvn.com/search?q={0}";
 
         private readonly IHybridFetcher _fetcher;
@@ -57,7 +57,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
             return ToScrapedProduct(product, handle, url);
         }
 
-        /// <summary>JSON-LD Product → ScrapedProduct (hàm thuần để test). Mô tả: JSON-LD chỉ có đoạn ngắn – trang chưa có khối mô tả đầy đủ trong HTML.</summary>
+        /// <summary>JSON-LD Product → ScrapedProduct (pure function for tests). Description: JSON-LD only has a short paragraph – the page has no full description block in its HTML.</summary>
         public static ScrapedProduct ToScrapedProduct(JsonElement product, string handle, string url)
         {
             JsonElement? offer = JsonLdProductReader.FirstOffer(product);
@@ -75,7 +75,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
             };
         }
 
-        /// <summary>Đọc HTML trang tìm kiếm bằng HttpClient. Không đi qua HybridFetcher nên không ghi telemetry (giống HACOM).</summary>
+        /// <summary>Reads the search page HTML with HttpClient. Does not go through HybridFetcher, so no telemetry is recorded (same as HACOM).</summary>
         public async Task<IReadOnlyList<ScrapedProduct>> SearchAsync(string keyword, int limit, FetchOptions options = null, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(keyword) || limit <= 0) return Array.Empty<ScrapedProduct>();
@@ -89,19 +89,19 @@ namespace ePriTrackerBackend.Scraping.Gearvn
 
             var client = _httpClientFactory.CreateClient(PlatformName);
             using var response = await client.GetAsync(searchUrl, timeoutCts.Token);
-            response.EnsureSuccessStatusCode(); // bị chặn / lỗi → SuggestionFinder ghi log và bỏ qua sàn này
+            response.EnsureSuccessStatusCode(); // blocked / error → SuggestionFinder logs it and skips this platform
 
             string html = await response.Content.ReadAsStringAsync(timeoutCts.Token);
             var results = SearchResultHtmlParser.Parse(html, searchUrl, ResolveProductLink, limit);
 
-            _logger.LogInformation("[GearVN] Tìm '{Keyword}': {Count} sản phẩm ({Ms}ms, HTML {Kb} KB)", keyword, results.Count, sw.ElapsedMilliseconds, html.Length / 1024);
+            _logger.LogInformation("[GearVN] Search '{Keyword}': {Count} products ({Ms}ms, HTML {Kb} KB)", keyword, results.Count, sw.ElapsedMilliseconds, html.Length / 1024);
             if (results.Count == 0)
                 SearchResultHtmlParser.DumpForDebug(_logger, PlatformName, searchUrl, html);
 
             return results;
         }
 
-        // Chỉ nhận link trang sản phẩm của GearVN; trả link chuẩn hoá + handle làm mã ngoài (giống GetProductAsync)
+        // Accept only GearVN product page links; return the canonical link + handle as the external ID (same as GetProductAsync)
         private static (string Url, string ExternalId)? ResolveProductLink(string url)
         {
             if (GearvnUrlParser.TryGetHandle(url, out var handle))
@@ -110,7 +110,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
             return null;
         }
 
-        /// <summary>schema.org ItemAvailability (cùng quy ước với CellphoneS, HACOM).</summary>
+        /// <summary>schema.org ItemAvailability (same convention as CellphoneS, HACOM).</summary>
         public static bool? ParseAvailability(string availability)
         {
             if (string.IsNullOrWhiteSpace(availability)) return null;
@@ -123,7 +123,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
             };
         }
 
-        /// <summary>Giá trong JSON-LD có thể là chuỗi hoặc số.</summary>
+        /// <summary>The JSON-LD price can be a string or a number.</summary>
         private static decimal? ParsePrice(JsonElement offer)
         {
             if (!offer.TryGetProperty("price", out var p)) return null;

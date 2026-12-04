@@ -2,7 +2,7 @@ using Microsoft.Playwright;
 
 namespace ePriTrackerBackend.Scraping.Core
 {
-    /// <summary>Tuỳ chọn render một trang. <see cref="Default"/> giữ hành vi cũ (nạp trang đầy đủ, cuộn 10 lần); <see cref="Search"/> dành cho trang kết quả tìm kiếm (nhanh).</summary>
+    /// <summary>Options for rendering one page. <see cref="Default"/> keeps the original behaviour (full page load, 10 scrolls); <see cref="Search"/> is for search result pages (fast).</summary>
     public sealed record PageRenderOptions
     {
         public int NavigationTimeoutMs { get; init; } = 45000;
@@ -12,13 +12,13 @@ namespace ePriTrackerBackend.Scraping.Core
         public int SettleMs { get; init; } = 1500;
 
         /// <summary>
-        /// Chờ tới khi trong trang xuất hiện chuỗi giá tiền (vd "26.990.000đ") hoặc câu báo không có kết quả, thay vì chờ cố định;
-        /// quá hạn vẫn lấy HTML hiện có.
+        /// Waits until a price string (e.g. "26.990.000đ") or a "no results" message appears on the page instead of a fixed delay;
+        /// on timeout the current HTML is still returned.
         /// </summary>
         public bool WaitForPrice { get; init; }
         public int WaitForPriceTimeoutMs { get; init; } = 8000;
 
-        /// <summary>Chặn CSS – không ảnh hưởng dữ liệu, trang nạp nhanh hơn.</summary>
+        /// <summary>Block CSS – it does not affect the data and the page loads faster.</summary>
         public bool BlockStylesheets { get; init; }
 
         public static PageRenderOptions Default { get; } = new();
@@ -35,7 +35,7 @@ namespace ePriTrackerBackend.Scraping.Core
         };
     }
 
-    /// <summary>Mở trang bằng trình duyệt thật (chạy JavaScript) và trả HTML sau khi render.</summary>
+    /// <summary>Opens the page in a real browser (JavaScript enabled) and returns the HTML after rendering.</summary>
     public interface IPageRenderer
     {
         Task<string> RenderAsync(string url, CancellationToken cancellationToken = default);
@@ -44,33 +44,33 @@ namespace ePriTrackerBackend.Scraping.Core
     }
 
     /// <summary>
-    /// Mở trang bằng trình duyệt thật và lấy NỘI DUNG một phản hồi mà chính trang đó tải (vd JSON từ API nội bộ của trang) –
-    /// dự phòng khi gọi thẳng API không được: trình duyệt gửi đúng header/cookie như người dùng mở trang.
+    /// Opens the page in a real browser and returns the BODY of a response the page itself loads (e.g. JSON from the page's internal API) –
+    /// a fallback when calling the API directly fails: the browser sends the same headers/cookies as a user opening the page.
     /// </summary>
     public interface IPageResponseCapture
     {
-        /// <param name="responseUrlContains">Phần URL của phản hồi cần lấy (phản hồi 200 đầu tiên khớp).</param>
-        /// <exception cref="TimeoutException">Trang không tải phản hồi đó trong <paramref name="timeout"/>.</exception>
+        /// <param name="responseUrlContains">Part of the response URL to capture (the first matching 200 response).</param>
+        /// <exception cref="TimeoutException">The page did not load that response within <paramref name="timeout"/>.</exception>
         Task<string> CaptureResponseAsync(string pageUrl, string responseUrlContains, TimeSpan timeout, CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Trình duyệt Chromium headless dùng chung, tối đa <see cref="MaxConcurrentPages"/> trang cùng lúc (mỗi trang một context riêng,
-    /// nên cookie không lẫn). Không tải ảnh thật (trả ảnh 1×1), chặn font/video cho nhanh – thẻ &lt;img src&gt; vẫn giữ link thật.
-    /// Tách riêng với TikiBrowserService (trang Tiki cần phiên/cookie riêng).
+    /// Shared headless Chromium browser, at most <see cref="MaxConcurrentPages"/> pages at a time (each page has its own context,
+    /// so cookies never mix). Real images are not downloaded (a 1×1 image is served), fonts/videos are blocked for speed – &lt;img src&gt; still keeps the real link.
+    /// Separate from TikiBrowserService (Tiki pages need their own session/cookies).
     /// </summary>
     public sealed class PlaywrightPageRenderer : IPageRenderer, IPageResponseCapture, IAsyncDisposable
     {
-        // 2 trang song song: đủ để CellphoneS và HACOM tìm cùng lúc nhưng vẫn nhẹ máy
+        // 2 parallel pages: enough for CellphoneS and HACOM to search at the same time while staying light on the machine
         private const int MaxConcurrentPages = 2;
 
-        // Có chuỗi giá tiền trong chữ hiển thị chưa – hoặc trang đã báo không có kết quả (HACOM: "Không có kết quả phù hợp"),
-        // khỏi chờ hết hạn vô ích (trước đây trang không có kết quả luôn tốn đủ WaitForPriceTimeoutMs)
+        // Is there a price string in the visible text yet – or has the page said there are no results (HACOM: "Không có kết quả phù hợp"),
+        // so we do not wait for the timeout for nothing (previously a page without results always cost the full WaitForPriceTimeoutMs)
         private const string PricePresentScript =
             @"() => { const t = document.body ? document.body.innerText : '';
                       return /\d{1,3}([.,]\d{3})+\s*(đ|₫|vnđ|vnd)/i.test(t) || /không có kết quả|không tìm thấy (sản phẩm|kết quả)/i.test(t); }";
 
-        // GIF 1×1 trong suốt (43 byte)
+        // Transparent 1×1 GIF (43 bytes)
         private static readonly byte[] TransparentGif = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
 
         private readonly SemaphoreSlim _slots = new(MaxConcurrentPages, MaxConcurrentPages);
@@ -108,8 +108,8 @@ namespace ePriTrackerBackend.Scraping.Core
                     }
                     catch (Exception ex) when (ex is PlaywrightException or System.TimeoutException && !cancellationToken.IsCancellationRequested)
                     {
-                        // Hết hạn chờ giá: có thể trang không có kết quả → vẫn trả HTML hiện có để tầng trên quyết định
-                        _logger.LogDebug(ex, "Chưa thấy giá tiền trên trang sau {Ms}ms: {Url}", options.WaitForPriceTimeoutMs, url);
+                        // Timed out waiting for a price: the page may have no results → still return the current HTML and let the caller decide
+                        _logger.LogDebug(ex, "No price found on the page after {Ms}ms: {Url}", options.WaitForPriceTimeoutMs, url);
                     }
                 }
 
@@ -129,7 +129,7 @@ namespace ePriTrackerBackend.Scraping.Core
             {
                 if (context != null)
                 {
-                    try { await context.CloseAsync(); } catch (Exception ex) { _logger.LogDebug(ex, "Đóng context Playwright lỗi."); }
+                    try { await context.CloseAsync(); } catch (Exception ex) { _logger.LogDebug(ex, "Failed to close the Playwright context."); }
                 }
                 _slots.Release();
             }
@@ -144,7 +144,7 @@ namespace ePriTrackerBackend.Scraping.Core
                 context = await NewContextAsync(blockStylesheets: true, cancellationToken);
                 var page = await context.NewPageAsync();
 
-                // Đăng ký chờ TRƯỚC khi mở trang để không lỡ phản hồi đến sớm
+                // Register the wait BEFORE opening the page so an early response is not missed
                 var waitForResponse = page.WaitForResponseAsync(
                     r => r.Status == 200 && r.Url.Contains(responseUrlContains, StringComparison.OrdinalIgnoreCase),
                     new PageWaitForResponseOptions { Timeout = (float)timeout.TotalMilliseconds });
@@ -157,7 +157,7 @@ namespace ePriTrackerBackend.Scraping.Core
             {
                 if (context != null)
                 {
-                    try { await context.CloseAsync(); } catch (Exception ex) { _logger.LogDebug(ex, "Đóng context Playwright lỗi."); }
+                    try { await context.CloseAsync(); } catch (Exception ex) { _logger.LogDebug(ex, "Failed to close the Playwright context."); }
                 }
                 _slots.Release();
             }
@@ -173,8 +173,8 @@ namespace ePriTrackerBackend.Scraping.Core
                 ViewportSize = new ViewportSize { Width = 1366, Height = 900 }
             });
 
-            // Ảnh: trả ảnh 1×1 thay vì chặn – chặn (abort) làm trang tưởng ảnh lỗi và thay link thật bằng ảnh giữ chỗ
-            // (CellphoneS đổi src sang "placehoder.png"). Font/video không ảnh hưởng dữ liệu → chặn cho nhanh.
+            // Images: serve a 1×1 image instead of blocking – aborting makes the page think the image failed and replace the real link with a placeholder
+            // (CellphoneS switches src to "placehoder.png"). Fonts/videos do not affect the data → block them for speed.
             await context.RouteAsync("**/*", route => route.Request.ResourceType switch
             {
                 "image" => route.FulfillAsync(new RouteFulfillOptions { Status = 200, ContentType = "image/gif", BodyBytes = TransparentGif }),
@@ -185,7 +185,7 @@ namespace ePriTrackerBackend.Scraping.Core
             return context;
         }
 
-        // Nhiều trang chạy song song nên việc mở trình duyệt phải có khoá riêng. Trình duyệt chết (crash) → mở lại.
+        // Several pages run in parallel, so launching the browser needs its own lock. If the browser crashed → launch it again.
         private async Task<IBrowser> GetBrowserAsync(CancellationToken cancellationToken)
         {
             if (_browser is { IsConnected: true }) return _browser;
@@ -207,7 +207,7 @@ namespace ePriTrackerBackend.Scraping.Core
 
         public async ValueTask DisposeAsync()
         {
-            try { if (_browser != null) await _browser.CloseAsync(); } catch { /* đang tắt server */ }
+            try { if (_browser != null) await _browser.CloseAsync(); } catch { /* server shutting down */ }
             _playwright?.Dispose();
             _slots.Dispose();
             _browserLock.Dispose();

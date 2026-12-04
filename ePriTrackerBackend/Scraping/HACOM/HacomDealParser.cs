@@ -3,24 +3,24 @@ using System.Text.Json;
 
 namespace ePriTrackerBackend.Scraping.Hacom
 {
-    /// <summary>Một sản phẩm deal trên trang https://hacom.vn/deal (vd "Flash Sale Cuối Tuần").</summary>
+    /// <summary>One deal product on https://hacom.vn/deal (e.g. "Flash Sale Cuối Tuần").</summary>
     public sealed class HacomDeal
     {
         public string Title { get; init; }
         public DateTimeOffset? FromDate { get; init; }
         public DateTimeOffset? ToDate { get; init; }
 
-        /// <summary>Slug trang sản phẩm, vd "man-hinh-aoc-24b36xe-moao0269".</summary>
+        /// <summary>Product page slug, e.g. "man-hinh-aoc-24b36xe-moao0269".</summary>
         public string Slug { get; init; }
 
         public string Name { get; init; }
         public string ImageUrl { get; init; }
         public decimal DealPrice { get; init; }
 
-        /// <summary>Giá niêm yết ("giá thị trường") – HACOM gạch ngang giá này.</summary>
+        /// <summary>List price ("market price") – HACOM shows it struck through.</summary>
         public decimal MarketPrice { get; init; }
 
-        /// <summary>Giá bán thường khi không có deal.</summary>
+        /// <summary>Regular selling price when there is no deal.</summary>
         public decimal RegularPrice { get; init; }
 
         public bool IsActive { get; init; }
@@ -28,9 +28,9 @@ namespace ePriTrackerBackend.Scraping.Hacom
     }
 
     /// <summary>
-    /// Đọc JSON của API trang deal HACOM: GET https://apis-web.hacom.vn/api-client/api/v1/TblProductDeal/get-list
+    /// Reads the JSON of the HACOM deal page API: GET https://apis-web.hacom.vn/api-client/api/v1/TblProductDeal/get-list
     /// → { success, data: [{ dealTitle, fromDate, toDate, url, productName, productImgUrl, dealUnitSellingPrice, marketPrice,
-    /// unitSellingPrice, active: "A", orderNumber, ... }] } (kiểm tra 01/11/2026). Hàm thuần để test.
+    /// unitSellingPrice, active: "A", orderNumber, ... }] } (checked 01/11/2026). Pure function for tests.
     /// </summary>
     public static class HacomDealParser
     {

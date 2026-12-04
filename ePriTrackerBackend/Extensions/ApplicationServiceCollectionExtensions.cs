@@ -16,7 +16,7 @@ namespace ePriTrackerBackend.Extensions
     public static class ApplicationServiceCollectionExtensions
     {
         /// <summary>
-        /// Repositories: chỉ truy cập DB, dùng chung DbContext (scoped) → <see cref="IUnitOfWork"/> lưu một lần.
+        /// Repositories: database access only, sharing the scoped DbContext → <see cref="IUnitOfWork"/> saves once.
         /// </summary>
         public static IServiceCollection AddRepositories(this IServiceCollection services)
         {
@@ -28,13 +28,13 @@ namespace ePriTrackerBackend.Extensions
             services.AddScoped<ISuggestionRepository, SuggestionRepository>();
             services.AddScoped<IEventRepository, EventRepository>();
             services.AddScoped<IPriceHistoryRepository, PriceHistoryRepository>();
-            services.AddScoped<IAdminRepository, AdminRepository>(); // chỉ-đọc cho trang Admin
+            services.AddScoped<IAdminRepository, AdminRepository>(); // read-only queries for the Admin page
             services.AddScoped<INotificationRepository, NotificationRepository>();
             return services;
         }
 
         /// <summary>
-        /// Services nghiệp vụ và điểm vào của các job Hangfire.
+        /// Business services and Hangfire job entry points.
         /// </summary>
         public static IServiceCollection AddApplicationServices(this IServiceCollection services)
         {
@@ -48,31 +48,31 @@ namespace ePriTrackerBackend.Extensions
             services.AddScoped<IPasswordChangeService, PasswordChangeService>();
             services.AddSingleton<IGoogleCredentialValidator, GoogleCredentialValidator>();
 
-            // Sản phẩm & gợi ý
+            // Products & suggestions
             services.AddScoped<IProductTrackingService, ProductTrackingService>();
-            services.AddSingleton<ISuggestionMatcher, SuggestionMatcher>(); // Thuật toán gợi ý, không có trạng thái
-            services.AddSingleton<ISuggestionFinder, SuggestionFinder>();   // Tìm + lọc gợi ý, dùng chung lazy-load và job
+            services.AddSingleton<ISuggestionMatcher, SuggestionMatcher>(); // Suggestion algorithm, stateless
+            services.AddSingleton<ISuggestionFinder, SuggestionFinder>();   // Searches + filters suggestions, shared by lazy loading and jobs
             services.AddScoped<ISuggestionService, SuggestionService>();
 
-            // Biểu đồ giá, video review (YouTube Data API – cần "YouTubeApiKey")
+            // Price chart, video reviews (YouTube Data API – needs "YouTubeApiKey")
             services.AddScoped<IPriceHistoryService, PriceHistoryService>();
             services.AddScoped<IYouTubeService, YouTubeService>();
 
-            // Sự kiện
+            // Events
             services.AddScoped<IEventService, EventService>();
-            services.AddSingleton<IAutoEventSyncStatusStore, AutoEventSyncStatusStore>(); // kết quả đồng bộ gần nhất cho trang Admin
-            services.AddScoped<IAutoEventSyncService, AutoEventSyncService>(); // sàn tự đăng (CellphoneS) – cũng là job "sync-auto-events-job"
+            services.AddSingleton<IAutoEventSyncStatusStore, AutoEventSyncStatusStore>(); // latest sync result for the Admin page
+            services.AddScoped<IAutoEventSyncService, AutoEventSyncService>(); // auto-published platforms (CellphoneS...) – also the "sync-auto-events-job" job
 
-            // Thông báo giá mục tiêu (chuông + email SMTP – cần "SmtpSettings")
+            // Target price notifications (bell + SMTP email – needs "SmtpSettings")
             services.AddScoped<INotificationService, NotificationService>();
-            services.AddScoped<INotificationInboxService, NotificationInboxService>(); // chuông thông báo của người dùng
+            services.AddScoped<INotificationInboxService, NotificationInboxService>(); // the user's notification bell
             services.AddTransient<IEmailService, EmailService>();
             services.AddTransient<IVerificationEmailSender, EmailService>();
             services.AddTransient<IPasswordSetupEmailSender, EmailService>();
             services.AddTransient<IPasswordChangeEmailSender, EmailService>();
 
-            // Job Hangfire (giữ nguyên tên interface – Hangfire lưu tên kiểu dưới DB)
-            services.AddScoped<IPriceCrawlerWorker, PriceCrawlerWorker>(); // "adaptive-price-crawler-job" – cào theo Tier
+            // Hangfire jobs (keep the interface names – Hangfire stores type names in the DB)
+            services.AddScoped<IPriceCrawlerWorker, PriceCrawlerWorker>(); // "adaptive-price-crawler-job" – tier-based crawling
             services.AddScoped<IEventCacheService, EventCacheService>();
 
             // Trang Admin

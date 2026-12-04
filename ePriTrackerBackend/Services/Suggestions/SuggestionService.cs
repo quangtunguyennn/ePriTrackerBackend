@@ -7,18 +7,18 @@ using ePriTrackerBackend.Scraping.Abstractions;
 namespace ePriTrackerBackend.Services.Suggestions
 {
     /// <summary>
-    /// Gợi ý sản phẩm rẻ hơn khi người dùng mở trang chi tiết.
+    /// Cheaper product suggestions when the user opens the detail page.
     /// </summary>
     public interface ISuggestionService
     {
         /// <summary>
-        /// Gọi khi mở trang chi tiết: gợi ý cập nhật trong vòng "Suggestions:RefreshCooldownMinutes" (mặc định 30 phút) → trả luôn;
-        /// cũ hơn hoặc chưa có → cào mới và thay bản cũ. Cào lỗi / không ra kết quả → giữ bản cũ. Không có job chạy ngầm.
+        /// Called when the detail page opens: suggestions updated within "Suggestions:RefreshCooldownMinutes" (default 30 minutes) → returned as is;
+        /// older or missing → scrape fresh ones and replace the old ones. Scrape error / no results → keep the old ones. No background job.
         /// </summary>
         Task<List<SuggestionProductDTO>> GetSuggestionsAsync(Guid productId);
 
-        /// <summary>Ép cào lại và thay toàn bộ gợi ý cũ.</summary>
-        /// <exception cref="Exception">Không tìm thấy sản phẩm gốc.</exception>
+        /// <summary>Forces a re-scrape and replaces all old suggestions.</summary>
+        /// <exception cref="Exception">The original product was not found.</exception>
         Task<List<SuggestionProductDTO>> RefreshSuggestionsAsync(Guid productId);
     }
 
@@ -26,8 +26,8 @@ namespace ePriTrackerBackend.Services.Suggestions
     {
         public const int DefaultRefreshCooldownMinutes = 30;
 
-        // Một sản phẩm chỉ cào một lần tại một thời điểm: React StrictMode / nhiều người mở cùng lúc gọi API song song,
-        // request sau chờ rồi dùng luôn kết quả vừa cào (không cào lặp, không ghi trùng gợi ý).
+        // Each product is scraped only once at a time: React StrictMode / several users opening it call the API in parallel,
+        // later requests wait and reuse the fresh result (no repeated scraping, no duplicate suggestions).
         private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> RefreshLocks = new();
 
         private readonly TimeSpan _refreshCooldown;
@@ -35,7 +35,7 @@ namespace ePriTrackerBackend.Services.Suggestions
         private readonly ISuggestionRepository _suggestions;
         private readonly ISuggestionFinder _finder;
         private readonly IUnitOfWork _unitOfWork;
-        private readonly IPlatformScraperResolver _scrapers; // chỉ dùng để gắn tên sàn cho từng gợi ý
+        private readonly IPlatformScraperResolver _scrapers; // only used to attach the platform name to each suggestion
         private readonly ILogger<SuggestionService> _logger;
 
         public SuggestionService(
@@ -66,18 +66,18 @@ namespace ePriTrackerBackend.Services.Suggestions
             await gate.WaitAsync();
             try
             {
-                // Trong lúc chờ, request khác có thể vừa cào xong
+                // While waiting, another request may have just finished scraping
                 suggestions = await _suggestions.GetByProductIdAsync(productId);
                 if (IsFresh(suggestions)) return ToDtos(suggestions);
 
                 var product = await _products.FindByIdAsync(productId);
                 if (product == null) return ToDtos(suggestions);
 
-                _logger.LogInformation("Mở trang chi tiết: gợi ý {State}, cào mới cho: {ProductName}",
-                    suggestions.Any() ? "đã cũ" : "chưa có", product.ProductName);
+                _logger.LogInformation("Detail page opened: suggestions {State}, scraping fresh ones for: {ProductName}",
+                    suggestions.Any() ? "stale" : "missing", product.ProductName);
 
                 var fresh = await FindSafelyAsync(product);
-                if (!fresh.Any()) return ToDtos(suggestions); // lỗi / không ra kết quả → giữ bản cũ thay vì để trống
+                if (!fresh.Any()) return ToDtos(suggestions); // error / no results → keep the old ones instead of leaving it empty
 
                 await _suggestions.ReplaceForProductsAsync(new[] { productId }, fresh);
                 return ToDtos(fresh);
@@ -98,7 +98,7 @@ namespace ePriTrackerBackend.Services.Suggestions
             var product = await _products.FindByIdAsync(productId);
             if (product == null) throw new Exception("Original product not found.");
 
-            _logger.LogInformation("Người dùng yêu cầu làm mới gợi ý, ép cào dữ liệu mới cho: {ProductName}", product.ProductName);
+            _logger.LogInformation("User requested a suggestion refresh, forcing a fresh scrape for: {ProductName}", product.ProductName);
 
             var freshSuggestions = await FindSafelyAsync(product);
 
@@ -111,7 +111,7 @@ namespace ePriTrackerBackend.Services.Suggestions
             return ToDtos(freshSuggestions);
         }
 
-        /// <summary>Lỗi mạng/bị chặn khi cào → coi như không có gợi ý (người dùng vẫn xem được trang).</summary>
+        /// <summary>Network error/block while scraping → treated as no suggestions (the user can still view the page).</summary>
         private async Task<List<SuggestionProduct>> FindSafelyAsync(Product product)
         {
             try
@@ -120,7 +120,7 @@ namespace ePriTrackerBackend.Services.Suggestions
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Lỗi khi lấy sản phẩm gợi ý từ API.");
+                _logger.LogError(ex, "Failed to get suggested products from the API.");
                 return new List<SuggestionProduct>();
             }
         }
@@ -137,8 +137,8 @@ namespace ePriTrackerBackend.Services.Suggestions
                     Price = s.Price,
                     ImageURL = s.ImageURL,
                     ProductLink = s.ProductLink,
-                    LastUpdatedAt = (s.LastUpdatedAt ?? now).ToOffset(now.Offset), // thời điểm cào thật (có thể tới 30 phút trước)
-                    // Suy ra từ link → không cần lưu thêm cột trong DB
+                    LastUpdatedAt = (s.LastUpdatedAt ?? now).ToOffset(now.Offset), // real scrape time (may be up to 30 minutes ago)
+                    // Derived from the link → no extra DB column needed
                     Platform = _scrapers.TryResolve(s.ProductLink, out var scraper) ? scraper.Platform : null
                 })
                 .ToList();

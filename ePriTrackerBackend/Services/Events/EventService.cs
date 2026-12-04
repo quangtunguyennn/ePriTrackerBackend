@@ -21,7 +21,7 @@ namespace ePriTrackerBackend.Services.Events
         EventNotFound,
         NoProducts,
 
-        /// <summary>Cào lâu hơn <see cref="EventService.UserWaitLimit"/> – vẫn chạy tiếp, xong sẽ vào cache cho lần mở sau.</summary>
+        /// <summary>Scraping took longer than <see cref="EventService.UserWaitLimit"/> – it keeps running and will be cached for the next visit.</summary>
         StillLoading
     }
 
@@ -32,42 +32,42 @@ namespace ePriTrackerBackend.Services.Events
     }
 
     /// <summary>
-    /// Nghiệp vụ sự kiện khuyến mãi.
-    /// - Sự kiện Tiki: Admin xem trước/đăng/gỡ/xoá (các hàm "Admin" chỉ làm việc với sàn của <see cref="IEventScraper"/>).
-    /// - Sự kiện sàn tự đăng (CellphoneS): do <see cref="IAutoEventSyncService"/> thêm/xoá, KHÔNG hiện ở trang Admin.
-    /// Người dùng xem sự kiện còn hạn của mọi sàn và sản phẩm live (có cache).
+    /// Promotional event business logic.
+    /// - Tiki events: the Admin previews/publishes/unpublishes/deletes them (the "Admin" methods only work with the platform of <see cref="IEventScraper"/>).
+    /// - Auto-published events (CellphoneS...): added/removed by <see cref="IAutoEventSyncService"/>, NOT shown on the Admin page.
+    /// Users see unexpired events of every platform and their live products (cached).
     /// </summary>
     public interface IEventService
     {
-        /// <summary>Sự kiện đang chạy trên sàn, gộp trạng thái đã lưu trong DB, kèm sự kiện đã hết hạn (IsExpired).</summary>
+        /// <summary>Events running on the platform, merged with the state saved in the DB, plus expired events (IsExpired).</summary>
         Task<List<Event>> GetPreviewAsync();
         Task<PublishEventResult> PublishAsync(Event evt);
         Task<List<Event>> GetAllForAdminAsync();
 
-        /// <returns>Trạng thái IsPublished mới, null nếu không tìm thấy.</returns>
+        /// <returns>The new IsPublished state, null if not found.</returns>
         Task<bool?> TogglePublishAsync(Guid eventId);
 
-        /// <summary>Sự kiện đang hiển thị và chưa hết hạn. Đồng thời xoá hẳn sự kiện Admin đăng cũ hơn 14 ngày.</summary>
+        /// <summary>Visible, unexpired events. Also hard-deletes Admin-published events older than 14 days.</summary>
         Task<List<Event>> GetPublishedAsync();
         /// <summary>Returns a currently public event, or null when it is hidden, expired, or missing.</summary>
         Task<Event> GetPublishedByIdAsync(Guid eventId);
 
         /// <summary>
-        /// Sản phẩm live của sự kiện: ưu tiên cache, chưa có thì cào ngay rồi cache. Người dùng chờ tối đa <see cref="EventService.UserWaitLimit"/>;
-        /// sự kiện vừa cào ra rỗng được nhớ 10 phút (trả NoProducts ngay thay vì cào lại mỗi lần mở).
-        /// <paramref name="allowScrape"/> = false (khách chưa đăng nhập): chỉ đọc cache, không bao giờ gọi sàn – cache trống → StillLoading.
+        /// Live products of an event: cache first, otherwise scrape now and cache. The user waits at most <see cref="EventService.UserWaitLimit"/>;
+        /// an event that just scraped empty is remembered for 10 minutes (returns NoProducts right away instead of scraping on every visit).
+        /// <paramref name="allowScrape"/> = false (anonymous visitor): only reads the cache, never calls the platform – empty cache → StillLoading.
         /// </summary>
         Task<LiveProductsResult> GetLiveProductsAsync(Guid eventId, bool allowScrape = true);
 
         /// <summary>
-        /// Admin vừa đăng: cào ngay để biết số sản phẩm (và làm nóng cache). Null = chưa xong trong thời gian chờ (vẫn chạy tiếp).
+        /// Just published by the Admin: scrape now to know the product count (and warm the cache). Null = not done within the wait time (keeps running).
         /// </summary>
         Task<int?> CheckLiveProductCountAsync(Guid eventId);
 
-        /// <summary>Cào lại và cache sản phẩm live của mọi sự kiện Admin đã đăng (job Hangfire).</summary>
+        /// <summary>Re-scrape and cache live products of every Admin-published event (Hangfire job).</summary>
         Task RefreshAllLiveProductsCacheAsync();
 
-        /// <returns>false nếu không tìm thấy.</returns>
+        /// <returns>false if not found.</returns>
         Task<bool> DeleteAsync(Guid eventId);
     }
 
@@ -77,12 +77,12 @@ namespace ePriTrackerBackend.Services.Events
         private static readonly TimeSpan EmptyResultCacheDuration = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan EventRetention = TimeSpan.FromDays(14);
 
-        // Mỗi sự kiện chỉ cào một lần tại một thời điểm (nhiều người mở cùng lúc / job 30 phút trùng lượt người dùng):
-        // dùng chung một Task. Static vì EventService là scoped, còn lượt cào có thể chạy tiếp sau khi request kết thúc
-        // (scraper, trình duyệt, IMemoryCache đều là singleton).
+        // Each event is scraped only once at a time (many users opening it together / the 30-minute job overlapping a user visit):
+        // they share one Task. Static because EventService is scoped, while a scrape may keep running after the request ends
+        // (scraper, browser and IMemoryCache are all singletons).
         private static readonly ConcurrentDictionary<Guid, Lazy<Task<List<LiveEventProductDTO>>>> InFlightScrapes = new();
 
-        /// <summary>Thời gian tối đa người dùng chờ cào sản phẩm sự kiện (trang sự kiện Tiki nặng, có trang treo tới 90 giây).</summary>
+        /// <summary>Maximum time a user waits for event products to be scraped (Tiki event pages are heavy, some hang for up to 90 seconds).</summary>
         public TimeSpan UserWaitLimit { get; init; } = TimeSpan.FromSeconds(25);
 
         private readonly IEventRepository _events;
@@ -110,10 +110,10 @@ namespace ePriTrackerBackend.Services.Events
 
         public static string LiveProductsCacheKey(Guid eventId) => $"EventProducts_{eventId}";
 
-        /// <summary>Đánh dấu "vừa cào ra rỗng" – tách khỏi khoá danh sách để không lẫn với cache sản phẩm thật.</summary>
+        /// <summary>Marks "just scraped empty" – separate from the list key so it never mixes with the real product cache.</summary>
         public static string EmptyLiveProductsCacheKey(Guid eventId) => $"EventProductsEmpty_{eventId}";
 
-        /// <summary>Sàn do Admin quản lý sự kiện (Tiki).</summary>
+        /// <summary>Platform whose events are managed by the Admin (Tiki).</summary>
         private string AdminPlatform => _eventScraper.Platform;
 
         public async Task<List<Event>> GetPreviewAsync()
@@ -122,13 +122,13 @@ namespace ePriTrackerBackend.Services.Events
                 .Select(e => e.ToEventEntity())
                 .ToList();
 
-            // Chỉ sự kiện của sàn Admin quản lý – sự kiện tự đăng (CellphoneS) không được bị coi là "hết hạn trên Tiki"
+            // Only events of the Admin-managed platform – auto-published events (CellphoneS) must not be treated as "expired on Tiki"
             var dbEvents = await _events.GetByPlatformAsync(AdminPlatform);
 
             var finalEvents = new List<Event>();
-            var activeDbEventIds = new HashSet<Guid>(); // Rổ lưu ID các sự kiện còn sống
+            var activeDbEventIds = new HashSet<Guid>(); // IDs of events that are still running
 
-            // 1. XỬ LÝ SỰ KIỆN CÒN TRÊN SÀN: khớp với DB theo tiêu đề hoặc link (bỏ query string)
+            // 1. EVENTS STILL ON THE PLATFORM: match the DB by title or link (query string ignored)
             foreach (var scraped in scrapedEvents)
             {
                 scraped.Platform = AdminPlatform;
@@ -145,7 +145,7 @@ namespace ePriTrackerBackend.Services.Events
                     scraped.IsPublished = existingDbEvent.IsPublished;
                     scraped.EventId = existingDbEvent.EventId;
                     scraped.LiveProductCount = CachedProductCount(existingDbEvent.EventId);
-                    activeDbEventIds.Add(existingDbEvent.EventId); // Đánh dấu sự kiện này còn sống
+                    activeDbEventIds.Add(existingDbEvent.EventId); // mark this event as still running
                 }
                 else
                 {
@@ -155,7 +155,7 @@ namespace ePriTrackerBackend.Services.Events
                 finalEvents.Add(scraped);
             }
 
-            // 2. SỰ KIỆN CÓ TRONG DB NHƯNG KHÔNG CÒN TRÊN SÀN → đánh dấu hết hạn, trộn chung vào danh sách trả về
+            // 2. EVENTS IN THE DB BUT NO LONGER ON THE PLATFORM → mark as expired and merge into the returned list
             foreach (var expired in dbEvents.Where(e => !activeDbEventIds.Contains(e.EventId)))
             {
                 expired.IsExpired = true;
@@ -167,13 +167,13 @@ namespace ePriTrackerBackend.Services.Events
 
         public async Task<PublishEventResult> PublishAsync(Event evt)
         {
-            // Admin chỉ đăng được sự kiện của sàn mình quản lý (Tiki)
+            // The Admin can only publish events of the platform it manages (Tiki)
             evt.Platform = AdminPlatform;
             evt.EndsAt = null;
             evt.EndsAtIsExact = false;
             evt.PreviewImageUrls = null;
 
-            // Kiểm tra dựa trên Tiêu đề (Title) hoặc Đường dẫn (EventLink) của sự kiện
+            // Match on the event Title or EventLink
             var existingEvent = await _events.FindByTitleOrLinkAsync(evt.Title, evt.EventLink, AdminPlatform);
 
             if (existingEvent == null)
@@ -187,7 +187,7 @@ namespace ePriTrackerBackend.Services.Events
                 return PublishEventResult.Created;
             }
 
-            // Đã tồn tại: chỉ bật lại hiển thị, giữ nguyên ID cũ (báo lại ID cho bên gọi, vd để kiểm tra số sản phẩm)
+            // Already exists: just make it visible again and keep the old ID (returned to the caller, e.g. to check the product count)
             existingEvent.IsPublished = true;
             existingEvent.CreatedAt = DateTime.UtcNow;
             await _unitOfWork.SaveChangesAsync();
@@ -207,12 +207,12 @@ namespace ePriTrackerBackend.Services.Events
             var evt = await FindAdminEventAsync(eventId);
             if (evt == null) return null;
 
-            _cache.Remove(EmptyLiveProductsCacheKey(eventId)); // Admin chủ động kiểm tra → cào lại thật
+            _cache.Remove(EmptyLiveProductsCacheKey(eventId)); // the Admin is checking on purpose → really scrape again
             var products = await WaitForScrapeAsync(eventId, evt.EventLink);
             return products?.Count;
         }
 
-        /// <summary>Số sản phẩm theo cache: số thật, 0 = vừa cào ra rỗng, null = chưa cào (hoặc cache đã hết hạn).</summary>
+        /// <summary>Product count from the cache: the real count, 0 = just scraped empty, null = not scraped yet (or the cache expired).</summary>
         private int? CachedProductCount(Guid eventId)
         {
             if (TryGetCachedProducts(eventId, out var products)) return products.Count;
@@ -231,7 +231,7 @@ namespace ePriTrackerBackend.Services.Events
 
         public async Task<List<Event>> GetPublishedAsync()
         {
-            // TỰ ĐỘNG XÓA: sự kiện Admin đăng cũ hơn 14 ngày bị xoá cứng khỏi DB (sự kiện tự đăng do job đồng bộ tự xoá)
+            // AUTO DELETE: Admin-published events older than 14 days are hard-deleted from the DB (auto-published events are deleted by the sync job)
             var expiredEvents = await _events.GetCreatedBeforeAsync(DateTime.UtcNow - EventRetention, AdminPlatform);
             if (expiredEvents.Any())
             {
@@ -239,7 +239,7 @@ namespace ePriTrackerBackend.Services.Events
                 await _unitOfWork.SaveChangesAsync();
             }
 
-            // Hết hạn (EndsAt) → ẩn ngay, không chờ job xoá. Lọc trong bộ nhớ: bảng nhỏ, và SQLite (test) không so sánh được DateTimeOffset.
+            // Expired (EndsAt) → hidden immediately without waiting for the delete job. Filtered in memory: the table is small, and SQLite (tests) cannot compare DateTimeOffset.
             var now = DateTimeOffset.UtcNow;
             return (await _events.GetPublishedNewestFirstAsync())
                 .Where(e => e.EndsAt == null || e.EndsAt > now)
@@ -260,17 +260,17 @@ namespace ePriTrackerBackend.Services.Events
 
         public async Task<LiveProductsResult> GetLiveProductsAsync(Guid eventId, bool allowScrape = true)
         {
-            // BƯỚC 1: Cache do job Hangfire cào sẵn → trả về ngay
+            // STEP 1: cache filled by the Hangfire job → return right away
             if (TryGetCachedProducts(eventId, out var cachedProducts))
             {
                 return new LiveProductsResult { Status = LiveProductsStatus.Ok, Products = cachedProducts };
             }
 
-            // BƯỚC 2: Cache rỗng hoặc job chưa kịp chạy → cào ngay
+            // STEP 2: empty cache or the job has not run yet → scrape now
             var evt = await _events.FindByIdAsync(eventId);
             if (evt == null) return new LiveProductsResult { Status = LiveProductsStatus.EventNotFound };
 
-            // Khách chưa đăng nhập: không kích hoạt cào (ai cũng gọi được API này) – chờ job nạp cache
+            // Anonymous visitor: do not trigger scraping (anyone can call this API) – wait for the job to fill the cache
             if (!allowScrape)
             {
                 return _cache.TryGetValue(EmptyLiveProductsCacheKey(eventId), out _)
@@ -280,18 +280,18 @@ namespace ePriTrackerBackend.Services.Events
 
             if (evt.Platform != AdminPlatform)
             {
-                // Sự kiện tự đăng: sản phẩm có sẵn sau mỗi lượt đồng bộ (vd server vừa khởi động lại → đồng bộ ngay)
+                // Auto-published events: products are available after every sync run (e.g. right after a server restart → sync runs immediately)
                 await _autoEvents.SyncPlatformAsync(evt.Platform);
                 return TryGetCachedProducts(eventId, out var synced)
                     ? new LiveProductsResult { Status = LiveProductsStatus.Ok, Products = synced }
                     : new LiveProductsResult { Status = LiveProductsStatus.NoProducts };
             }
 
-            // Vừa cào ra rỗng trong 10 phút qua (trang coupon, chưa mở bán...) → trả ngay, không bắt người dùng chờ cào lại
+            // Scraped empty within the last 10 minutes (coupon page, sale not open yet...) → return right away, do not make the user wait for another scrape
             if (_cache.TryGetValue(EmptyLiveProductsCacheKey(eventId), out _))
                 return new LiveProductsResult { Status = LiveProductsStatus.NoProducts };
 
-            // BƯỚC 3: Cào (dùng chung lượt đang chạy nếu có), kết quả tự vào cache cho những người dùng sau
+            // STEP 3: scrape (reusing a running scrape if any); the result is cached for later users
             var products = await WaitForScrapeAsync(eventId, evt.EventLink);
             if (products == null) return new LiveProductsResult { Status = LiveProductsStatus.StillLoading };
 
@@ -302,31 +302,31 @@ namespace ePriTrackerBackend.Services.Events
 
         public async Task RefreshAllLiveProductsCacheAsync()
         {
-            // Sự kiện tự đăng được làm mới bởi job đồng bộ riêng
+            // Auto-published events are refreshed by their own sync job
             var activeEvents = (await _events.GetPublishedNewestFirstAsync()).Where(e => e.Platform == AdminPlatform);
 
             foreach (var evt in activeEvents)
             {
                 try
                 {
-                    // Job thử lại cả sự kiện vừa rỗng (khi sàn mở bán, sản phẩm tự hiện) – chờ cho xong, không giới hạn như người dùng
+                    // The job also retries events that were empty (products appear once the sale opens) – waits until done, no limit like for users
                     await StartOrJoinScrape(evt.EventId, evt.EventLink);
                 }
                 catch (Exception ex)
                 {
-                    // Một sự kiện lỗi không được làm hỏng cả lượt cập nhật cache
-                    _logger.LogError(ex, "Lỗi khi cào sự kiện {EventId}", evt.EventId);
+                    // One failing event must not break the whole cache refresh
+                    _logger.LogError(ex, "Failed to scrape event {EventId}", evt.EventId);
                 }
             }
         }
 
-        /// <summary>Chờ lượt cào tối đa <see cref="UserWaitLimit"/>. Null = chưa xong (lượt cào vẫn chạy tiếp, kết quả vào cache).</summary>
+        /// <summary>Waits for the scrape for at most <see cref="UserWaitLimit"/>. Null = not done (the scrape keeps running, its result goes to the cache).</summary>
         private async Task<List<LiveEventProductDTO>> WaitForScrapeAsync(Guid eventId, string eventLink)
         {
             var scrape = StartOrJoinScrape(eventId, eventLink);
             if (await Task.WhenAny(scrape, Task.Delay(UserWaitLimit)) != scrape)
             {
-                _logger.LogWarning("Cào sản phẩm sự kiện {EventId} quá {Seconds}s – trả 'đang tải', tiếp tục cào nền.", eventId, UserWaitLimit.TotalSeconds);
+                _logger.LogWarning("Scraping event {EventId} products took longer than {Seconds}s – returning 'loading' and continuing in the background.", eventId, UserWaitLimit.TotalSeconds);
                 return null;
             }
             return await scrape;
@@ -335,7 +335,7 @@ namespace ePriTrackerBackend.Services.Events
         private Task<List<LiveEventProductDTO>> StartOrJoinScrape(Guid eventId, string eventLink)
             => InFlightScrapes.GetOrAdd(eventId, id => new Lazy<Task<List<LiveEventProductDTO>>>(() => ScrapeAndCacheAsync(id, eventLink))).Value;
 
-        // Không dùng gì scoped (chạy tiếp được sau khi request kết thúc): scraper + cache + logger đều singleton
+        // Uses nothing scoped (can keep running after the request ends): scraper + cache + logger are all singletons
         private async Task<List<LiveEventProductDTO>> ScrapeAndCacheAsync(Guid eventId, string eventLink)
         {
             try
@@ -369,7 +369,7 @@ namespace ePriTrackerBackend.Services.Events
             return true;
         }
 
-        /// <summary>Sự kiện tự đăng không thuộc quyền Admin → coi như không tìm thấy.</summary>
+        /// <summary>Auto-published events are not managed by the Admin → treated as not found.</summary>
         private async Task<Event> FindAdminEventAsync(Guid eventId)
         {
             var evt = await _events.FindByIdAsync(eventId);

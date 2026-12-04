@@ -5,7 +5,7 @@ using ePriTrackerBackend.Scraping.Core;
 
 namespace ePriTrackerBackend.Services.Admin
 {
-    /// <summary>Tab "Giám sát cào" của trang Admin: số liệu cào theo sàn, job nền, sức khoẻ dữ liệu, lỗi gần đây.</summary>
+    /// <summary>"Scraping monitor" tab of the Admin page: per-platform scraping figures, background jobs, data health, recent errors.</summary>
     public interface IAdminMonitoringService
     {
         Task<AdminMonitoringDTO> GetMonitoringAsync(CancellationToken cancellationToken = default);
@@ -13,12 +13,12 @@ namespace ePriTrackerBackend.Services.Admin
 
     public class AdminMonitoringService : IAdminMonitoringService
     {
-        /// <summary>Tới lịch cào quá chừng này mà chưa cào → "quá hạn" (job chạy mỗi phút, mỗi lượt tối đa 50 sản phẩm).</summary>
+        /// <summary>Past the crawl time by more than this without being crawled → "overdue" (the job runs every minute, at most 50 products per run).</summary>
         public static readonly TimeSpan OverdueAfter = TimeSpan.FromMinutes(15);
 
         /// <summary>
-        /// Không lấy được dữ liệu từ sàn quá chừng này → "lâu không cào được" (Tier thấp nhất cào lại sau 24 giờ).
-        /// Tính theo LastCheckedAt (lần cào thành công) chứ không theo LastUpdatedAt (lần GIÁ ĐỔI – giá đứng yên lâu là bình thường).
+        /// No data fetched from the platform for longer than this → "not scraped for a long time" (the lowest tier re-crawls after 24 hours).
+        /// Based on LastCheckedAt (last successful scrape), not LastUpdatedAt (last PRICE CHANGE – a price staying the same for long is normal).
         /// </summary>
         public static readonly TimeSpan StaleAfter = TimeSpan.FromDays(2);
 
@@ -58,13 +58,13 @@ namespace ePriTrackerBackend.Services.Admin
             var now = _time.GetUtcNow();
             var snapshot = _metrics.GetSnapshot();
 
-            // Sức khoẻ dữ liệu: chỉ sản phẩm còn người theo dõi (job giá chỉ cào những sản phẩm này)
+            // Data health: only products that are still tracked (the price job only crawls these)
             var tracked = (await _admin.GetProductRowsAsync(cancellationToken))
                 .Where(p => p.ActiveTrackersCount > 0)
                 .GroupBy(p => PlatformOf(p.ProductLink))
                 .ToDictionary(g => g.Key, g => g.ToList());
 
-            // Mọi sàn đã đăng ký + sàn xuất hiện trong số liệu/dữ liệu (vd link cũ không còn sàn hỗ trợ)
+            // Every registered platform + platforms appearing in the figures/data (e.g. old links of a platform no longer supported)
             var platformNames = _platforms.Select(p => p.Platform)
                 .Concat(snapshot.Operations.Select(o => o.Platform))
                 .Concat(tracked.Keys)
@@ -80,7 +80,7 @@ namespace ePriTrackerBackend.Services.Admin
                 Platforms = platformNames.Select(name =>
                 {
                     var products = tracked.GetValueOrDefault(name) ?? new List<AdminProductRow>();
-                    var crawled = products.Where(p => !p.IsDelisted).ToList(); // sản phẩm đã gỡ ngưng cào → không phải "quá hạn"
+                    var crawled = products.Where(p => !p.IsDelisted).ToList(); // removed products are no longer crawled → not "overdue"
                     var block = _blocks?.GetStatus(name);
                     return new PlatformMonitoringDTO
                     {
@@ -104,7 +104,7 @@ namespace ePriTrackerBackend.Services.Admin
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Không đọc được trạng thái job Hangfire.");
+                _logger.LogWarning(ex, "Could not read the Hangfire job status.");
                 result.JobsError = "Could not read Hangfire job status: " + ex.Message;
             }
 

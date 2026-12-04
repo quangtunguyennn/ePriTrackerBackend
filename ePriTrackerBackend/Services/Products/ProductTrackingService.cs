@@ -96,7 +96,7 @@ namespace ePriTrackerBackend.Services.Products
             }
             else if (product.IsDelisted)
             {
-                // Đã đánh dấu "không còn trên sàn": kiểm tra lại ngay – sàn vẫn gỡ → báo lỗi, sàn mở lại trang → cào lại bình thường
+                // Already flagged "gone from the platform": check again now – still removed → error, page is back → scraped normally again
                 await EnsureBackOnPlatformAsync(scraper, product);
             }
 
@@ -110,12 +110,12 @@ namespace ePriTrackerBackend.Services.Products
                 TargetPrice = targetPrice
             });
 
-            // LOGIC CẬP NHẬT CRONJOB & TIER
+            // CRON JOB & TIER UPDATE
             product.ActiveTrackersCount++;
 
             if (product.ActiveTrackersCount == 1)
             {
-                product.NextCrawlAt = GetNowVn(); // Giờ VN
+                product.NextCrawlAt = GetNowVn(); // Vietnam time
                 product.CurrentTier = 3;
                 product.CrawlIntervalMinutes = 1440;
             }
@@ -148,7 +148,7 @@ namespace ePriTrackerBackend.Services.Products
             }
             else if (product.IsDelisted)
             {
-                // Deal đang chạy trên sàn = sản phẩm đã được bán lại → bỏ đánh dấu, job giá cào lại ngay
+                // A deal running on the platform = the product is on sale again → remove the flag, the price job crawls it right away
                 Reactivate(product);
             }
 
@@ -166,7 +166,7 @@ namespace ePriTrackerBackend.Services.Products
             product.ActiveTrackersCount++;
             if (product.ActiveTrackersCount == 1)
             {
-                product.NextCrawlAt = GetNowVn(); // Giờ VN
+                product.NextCrawlAt = GetNowVn(); // Vietnam time
                 product.CurrentTier = 3;
                 product.CrawlIntervalMinutes = 1440;
             }
@@ -187,7 +187,7 @@ namespace ePriTrackerBackend.Services.Products
 
             _trackedItems.Remove(item);
 
-            // Bản có theo dõi thay đổi: FindByIdAsync (AsNoTracking) + Update() xung đột khi DbContext đã giữ sản phẩm này
+            // Tracked version: FindByIdAsync (AsNoTracking) + Update() conflicts when the DbContext already holds this product
             var product = await _products.FindForUpdateAsync(productId);
             if (product != null && product.ActiveTrackersCount > 0)
             {
@@ -197,12 +197,12 @@ namespace ePriTrackerBackend.Services.Products
                 {
                     product.CurrentTier = 4;
                     product.CrawlIntervalMinutes = 43200;
-                    product.NextCrawlAt = GetNowVn().AddDays(30); // Giờ VN
+                    product.NextCrawlAt = GetNowVn().AddDays(30); // Vietnam time
                     product.MaxTargetPrice = null;
                 }
                 else if (item.TargetPrice.HasValue && product.MaxTargetPrice == item.TargetPrice.Value)
                 {
-                    product.NextCrawlAt = GetNowVn(); // Giờ VN
+                    product.NextCrawlAt = GetNowVn(); // Vietnam time
                 }
             }
 
@@ -349,7 +349,7 @@ namespace ePriTrackerBackend.Services.Products
             try { return await ScrapeNewProductAsync(scraper, normalizedLink); }
             catch (Exception ex)
             {
-                _logger.LogWarning("Không cào được {Url} khi theo dõi deal: {Message}", normalizedLink, ex.Message);
+                _logger.LogWarning("Could not scrape {Url} while tracking a deal: {Message}", normalizedLink, ex.Message);
                 return null;
             }
         }
@@ -364,9 +364,9 @@ namespace ePriTrackerBackend.Services.Products
                 ProductLink = normalizedLink,
                 ImageURL = deal.ImageURL,
                 LatestPrice = deal.CurrentPrice,
-                AddedAt = nowVn.DateTime, // Giờ VN
-                LastUpdatedAt = nowVn,    // Giờ VN
-                NextCrawlAt = nowVn,      // Giờ VN
+                AddedAt = nowVn.DateTime, // Vietnam time
+                LastUpdatedAt = nowVn,    // Vietnam time
+                NextCrawlAt = nowVn,      // Vietnam time
                 CurrentTier = 3,
                 CrawlIntervalMinutes = 1440
             };
@@ -381,13 +381,13 @@ namespace ePriTrackerBackend.Services.Products
             {
                 ProductId = product.ProductId,
                 Price = price,
-                CheckedAt = product.LastUpdatedAt ?? GetNowVn() // Giờ VN
+                CheckedAt = product.LastUpdatedAt ?? GetNowVn() // Vietnam time
             });
         }
 
         /// <summary>
-        /// Sản phẩm đã đánh dấu "không còn trên sàn" mà có người thêm lại: cào thử ngay. Vẫn 404 / Tiki ngừng kinh doanh → ném
-        /// <see cref="DelistedMessage"/>; cào được → bỏ đánh dấu để job giá cập nhật lại; lỗi khác (mạng, bị chặn) → ném lỗi gốc như thêm sản phẩm mới.
+        /// A product flagged "gone from the platform" that someone adds again: try scraping now. Still 404 / Tiki discontinued → throws
+        /// <see cref="DelistedMessage"/>; scraped → remove the flag so the price job updates it; other errors (network, blocked) → rethrow like adding a new product.
         /// </summary>
         private async Task EnsureBackOnPlatformAsync(IPlatformScraper scraper, Product product)
         {
@@ -403,11 +403,11 @@ namespace ePriTrackerBackend.Services.Products
 
             if (scraped.IsDiscontinued) throw new Exception(DelistedMessage);
 
-            _logger.LogInformation("Sản phẩm từng bị gỡ đã có lại trên sàn, bỏ đánh dấu: {Url}", product.ProductLink);
+            _logger.LogInformation("A previously removed product is back on the platform, removing the flag: {Url}", product.ProductLink);
             Reactivate(product);
         }
 
-        /// <summary>Bỏ đánh dấu "không còn trên sàn"; job giá cào lại ngay ở lượt kế tiếp.</summary>
+        /// <summary>Removes the "gone from the platform" flag; the price job crawls it again on the next run.</summary>
         private static void Reactivate(Product product)
         {
             product.IsDelisted = false;
@@ -432,12 +432,12 @@ namespace ePriTrackerBackend.Services.Products
                 ImageUrls = scraped.ImageUrls.ToList(),
                 Highlights = scraped.Highlights.ToList(),
                 Description = ProductDescription.Sanitize(scraped.Description),
-                AddedAt = nowVn.DateTime, // Giờ VN
+                AddedAt = nowVn.DateTime, // Vietnam time
                 LatestPrice = price,
-                LastUpdatedAt = nowVn,    // Giờ VN
-                LastCheckedAt = nowVn,    // vừa cào được từ sàn
+                LastUpdatedAt = nowVn,    // Vietnam time
+                LastCheckedAt = nowVn,    // just scraped from the platform
                 IsInStock = scraped.IsInStock,
-                OutOfStockSince = scraped.IsInStock ? null : nowVn, // Giờ VN
+                OutOfStockSince = scraped.IsInStock ? null : nowVn, // Vietnam time
 
                 ActiveTrackersCount = 0,
                 CurrentTier = 3,

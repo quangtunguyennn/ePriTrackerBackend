@@ -12,9 +12,9 @@ namespace ePriTrackerBackend.Tests.Scraping
         [InlineData("https://gearvn.com/products/logitech-g502-hero", "logitech-g502-hero")]
         [InlineData("https://www.gearvn.com/products/Logitech-G502-Hero?variant=123#mo-ta", "logitech-g502-hero")]
         [InlineData("http://gearvn.com/products/logitech-g502-hero/", "logitech-g502-hero")]
-        [InlineData("gearvn.com/products/logitech-g502-hero", "logitech-g502-hero")]                           // dán thiếu https://
-        [InlineData("https://gearvn.com/collections/chuot-choi-game/products/logitech-g502-hero", "logitech-g502-hero")] // kiểu Haravan
-        [InlineData("https://gearvn.com/products/logitech-g502-hero Chuột Logitech G502", "logitech-g502-hero")] // dán kèm tiêu đề
+        [InlineData("gearvn.com/products/logitech-g502-hero", "logitech-g502-hero")]                           // pasted without https://
+        [InlineData("https://gearvn.com/collections/chuot-choi-game/products/logitech-g502-hero", "logitech-g502-hero")] // Haravan form
+        [InlineData("https://gearvn.com/products/logitech-g502-hero Chuột Logitech G502", "logitech-g502-hero")] // pasted with a title
         public void ProductLinks_AreRecognized_AndNormalized(string url, string handle)
         {
             Assert.True(GearvnUrlParser.TryGetHandle(url, out var actual));
@@ -24,12 +24,12 @@ namespace ePriTrackerBackend.Tests.Scraping
 
         [Theory]
         [InlineData("https://gearvn.com/")]
-        [InlineData("https://gearvn.com/collections/chuot-choi-game")]   // danh mục
+        [InlineData("https://gearvn.com/collections/chuot-choi-game")]   // category
         [InlineData("https://gearvn.com/pages/chinh-sach-bao-hanh")]
         [InlineData("https://gearvn.com/blogs/thu-thuat/abc")]
         [InlineData("https://gearvn.com/products/")]
         [InlineData("https://gearvn.com/products/a/b")]
-        [InlineData("https://gearvn.com/products/chu%E1%BB%99t")]         // ký tự lạ
+        [InlineData("https://gearvn.com/products/chu%E1%BB%99t")]         // unexpected character
         [InlineData("https://fakegearvn.com/products/abc")]
         [InlineData("https://tiki.vn/products/abc")]
         [InlineData("")]
@@ -75,7 +75,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             }
         }
 
-        // Rút gọn từ JSON-LD trang https://gearvn.com/products/ban-phim-co-asus-rog-falchion-ace-75-he-v2x-red (31/10/2026)
+        // Trimmed from the JSON-LD of https://gearvn.com/products/ban-phim-co-asus-rog-falchion-ace-75-he-v2x-red (31/10/2026)
         private const string ProductJson = """
             {"@context":"https://schema.org","@type":"Product","name":"Bàn phím cơ ASUS ROG Falchion Ace 75 HE V2X Red",
              "sku":"KB-ASU-ROG-FALCHION-ACE-75-HE-V2X-RED","description":"Bàn phím cơ ASUS ROG Falchion Ace 75 HE V2X Red chính hãng",
@@ -83,8 +83,8 @@ namespace ePriTrackerBackend.Tests.Scraping
              "offers":{"@type":"Offer","price":5890000,"priceCurrency":"VND","availability":"https://schema.org/InStock"}}
             """;
 
-        // Thẻ sản phẩm rút gọn từ HTML thật của https://gearvn.com/search?q=chuot+logitech+g502 (31/10/2026):
-        // link bọc cả thẻ, nhãn "Giảm 15%", tên trong <p class="product-card-name">, màu sắc, giá gốc + giá giảm.
+        // Product card trimmed from the real HTML of https://gearvn.com/search?q=chuot+logitech+g502 (31/10/2026):
+        // the link wraps the whole card, label "Giảm 15%", name in <p class="product-card-name">, colours, original + discounted price.
         private const string SearchHtml = """
             <html><body>
             <nav><a href="/collections/chuot-logitech">Chuột Logitech</a><a href="/pages/khuyen-mai">Khuyến mãi 500.000đ</a></nav>
@@ -128,7 +128,7 @@ namespace ePriTrackerBackend.Tests.Scraping
 
         [Theory]
         [InlineData("https://schema.org/OutOfStock", 5890000)]
-        [InlineData("https://schema.org/InStock", 0)] // giá 0 = chưa có giá → coi như hết hàng
+        [InlineData("https://schema.org/InStock", 0)] // price 0 = no price yet → treated as out of stock
         public void OutOfStock_Detected(string availability, int price)
         {
             string json = ProductJson.Replace("https://schema.org/InStock", availability).Replace("5890000", price.ToString());
@@ -157,8 +157,8 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal(2, results.Count);
 
             var g502 = results[0];
-            Assert.Equal("Chuột Logitech G502 Hero Gaming", g502.Name);   // không lẫn "Giảm 15%", "Đen"
-            Assert.Equal(920000m, g502.Price);                           // giá giảm, không phải giá gốc 1.090.000
+            Assert.Equal("Chuột Logitech G502 Hero Gaming", g502.Name);   // no "Giảm 15%", "Đen" mixed in
+            Assert.Equal(920000m, g502.Price);                           // discounted price, not the original 1.090.000
             Assert.Equal("https://gearvn.com/products/logitech-g502-hero", g502.Url);
             Assert.Equal("logitech-g502-hero", g502.ExternalId);
             Assert.Equal("https://product.hstatic.net/200000722513/product/g502.png", g502.ImageUrl);
@@ -179,7 +179,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         [Fact]
         public async Task Search_Blocked_Throws_SoFinderSkipsPlatform()
         {
-            // Cloudflare chặn (403) → ném lỗi; SuggestionFinder ghi log rồi bỏ qua sàn này, các sàn khác vẫn có gợi ý
+            // Blocked by Cloudflare (403) → throws; SuggestionFinder logs it and skips this platform, other platforms still give suggestions
             var scraper = new GearvnScraper(new StubFetcher(ProductJson), new StubFactory(new StubHandler(HttpStatusCode.Forbidden, "Just a moment...")), NullLogger<GearvnScraper>.Instance);
             await Assert.ThrowsAsync<HttpRequestException>(() => scraper.SearchAsync("g502", 10));
         }

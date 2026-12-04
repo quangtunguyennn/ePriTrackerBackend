@@ -4,14 +4,14 @@ using ePriTrackerBackend.Scraping.Tiki;
 
 namespace ePriTrackerBackend.Tests.Scraping
 {
-    /// <summary>Quy tắc còn/hết hàng đã thống nhất (20/10/2026).</summary>
+    /// <summary>Agreed in-stock/out-of-stock rules (20/10/2026).</summary>
     public class StockStatusTests
     {
         [Theory]
         [InlineData(1000, true, true)]
-        [InlineData(1000, null, true)]   // sàn không cho biết + có giá → còn hàng
-        [InlineData(1000, false, false)] // sàn báo hết hàng dù có giá
-        [InlineData(0, true, false)]     // không có giá → hết hàng
+        [InlineData(1000, null, true)]   // platform gives no status + has a price → in stock
+        [InlineData(1000, false, false)] // platform says out of stock even with a price
+        [InlineData(0, true, false)]     // no price → out of stock
         [InlineData(null, null, false)]
         public void ScrapedProduct_IsInStock(int? price, bool? available, bool expected)
         {
@@ -24,7 +24,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         [InlineData("out_of_stock", false)]
         [InlineData("discontinue", false)]
         [InlineData("discontinued", false)]
-        [InlineData("upcoming", false)] // sắp về hàng – đã thống nhất tính là hết hàng
+        [InlineData("upcoming", false)] // coming soon – agreed to count as out of stock
         [InlineData("gia_tri_la", null)]
         [InlineData("", null)]
         [InlineData(null, null)]
@@ -41,7 +41,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         [InlineData("https://schema.org/OutOfStock", false)]
         [InlineData("https://schema.org/SoldOut", false)]
         [InlineData("https://schema.org/Discontinued", false)]
-        [InlineData("https://schema.org/PreOrder", false)] // đặt trước = chưa có hàng (giống "upcoming" của Tiki)
+        [InlineData("https://schema.org/PreOrder", false)] // pre-order = not in stock yet (like Tiki's "upcoming")
         [InlineData("https://schema.org/GiaTriLa", null)]
         [InlineData("", null)]
         [InlineData(null, null)]

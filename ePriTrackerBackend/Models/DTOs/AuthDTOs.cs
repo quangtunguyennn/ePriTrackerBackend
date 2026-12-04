@@ -1,13 +1,13 @@
 namespace ePriTrackerBackend.Models.DTOs
 {
-    /// <summary>Kết quả đăng nhập thành công. Controller trả về JSON { token, userRoles } như trước.</summary>
+    /// <summary>Successful sign-in result. The controller returns JSON { token, userRoles } as before.</summary>
     public class LoginResultDTO
     {
         public string Token { get; set; }
         public List<string> Roles { get; set; } = new List<string>();
     }
 
-    /// <summary>Response của GET /api/auth/me – tên trường giữ nguyên như anonymous object cũ.</summary>
+    /// <summary>Response of GET /api/auth/me – field names match the previous anonymous object.</summary>
     public class CurrentUserDTO
     {
         public string UserName { get; set; }

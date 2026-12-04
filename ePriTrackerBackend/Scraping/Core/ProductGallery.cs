@@ -5,8 +5,8 @@ using System.Text.RegularExpressions;
 namespace ePriTrackerBackend.Scraping.Core
 {
     /// <summary>
-    /// Ảnh gallery và "tính năng nổi bật" của trang sản phẩm: mỗi sàn trả một kiểu (Tiki: mảng object nhiều cỡ ảnh,
-    /// JSON-LD: chuỗi / mảng chuỗi / ImageObject, CellphoneS: thẻ HTML) → các scraper đưa về cùng một dạng qua lớp này.
+    /// Gallery images and "key features" of a product page: every platform returns a different shape (Tiki: objects with several
+    /// image sizes, JSON-LD: string / string array / ImageObject, CellphoneS: HTML tags) → scrapers normalize them through this class.
     /// </summary>
     public static class ProductGallery
     {
@@ -18,7 +18,7 @@ namespace ePriTrackerBackend.Scraping.Core
         private static readonly Regex Whitespace = new(@"\s+", RegexOptions.Compiled);
 
         /// <summary>
-        /// Giữ URL http(s) tuyệt đối, bỏ trùng (giữ thứ tự xuất hiện), tối đa <see cref="MaxImages"/>. Không có ảnh hợp lệ → danh sách rỗng.
+        /// Keeps absolute http(s) URLs, removes duplicates (keeping order), at most <see cref="MaxImages"/>. No valid image → empty list.
         /// </summary>
         public static List<string> NormalizeImages(IEnumerable<string> urls)
         {
@@ -29,7 +29,7 @@ namespace ePriTrackerBackend.Scraping.Core
             foreach (var raw in urls)
             {
                 var url = WebUtility.HtmlDecode(raw ?? "").Trim();
-                if (url.StartsWith("//", StringComparison.Ordinal)) url = "https:" + url; // URL không có scheme
+                if (url.StartsWith("//", StringComparison.Ordinal)) url = "https:" + url; // protocol-relative URL
                 if (url.Length == 0 || url.Length > MaxUrlLength) continue;
                 if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
                     (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)) continue;
@@ -42,7 +42,7 @@ namespace ePriTrackerBackend.Scraping.Core
         }
 
         /// <summary>
-        /// Giải mã HTML entity, gộp khoảng trắng, bỏ dòng rỗng và trùng, cắt câu quá dài, tối đa <see cref="MaxHighlights"/>.
+        /// Decodes HTML entities, collapses whitespace, drops empty and duplicate lines, truncates long lines, at most <see cref="MaxHighlights"/>.
         /// </summary>
         public static List<string> NormalizeHighlights(IEnumerable<string> lines)
         {
@@ -64,7 +64,7 @@ namespace ePriTrackerBackend.Scraping.Core
         }
 
         /// <summary>
-        /// Mọi URL ảnh trong thuộc tính "image" của JSON-LD Product: chuỗi, mảng chuỗi, ImageObject { url } hoặc mảng ImageObject.
+        /// Every image URL in the JSON-LD Product "image" property: string, string array, ImageObject { url } or ImageObject array.
         /// </summary>
         public static IEnumerable<string> JsonLdImages(JsonElement product)
         {
@@ -81,7 +81,7 @@ namespace ePriTrackerBackend.Scraping.Core
             }
         }
 
-        /// <summary>Chuỗi JSON → danh sách chuỗi (dùng cho thuộc tính mảng mà HtmlJsonLdFetchStrategy gắn thêm). Không phải mảng → rỗng.</summary>
+        /// <summary>JSON array → list of strings (for array properties added by HtmlJsonLdFetchStrategy). Not an array → empty.</summary>
         public static IEnumerable<string> StringArray(JsonElement element, string property)
         {
             if (!element.TryGetProperty(property, out var array) || array.ValueKind != JsonValueKind.Array) yield break;

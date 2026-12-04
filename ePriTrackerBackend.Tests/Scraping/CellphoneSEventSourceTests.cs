@@ -35,7 +35,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         private static string Card(string slug, string price, string original, string extra = "") =>
             $"<a href=\"/{slug}.html\"><img alt=\"{slug}\" src=\"https://cdn/{slug}.png\"><h3>{slug}</h3><div><div>{price}</div><del>{original}</del></div>{extra}</a>";
 
-        /// <summary>Trang chủ rút gọn: luôn có "DEAL SỐC MỖI NGÀY"; tuỳ chọn có khối flash sale khung 20-22h 24/10.</summary>
+        /// <summary>Trimmed home page: always has "DEAL SỐC MỖI NGÀY"; optionally a flash sale block for the 20–22h slot on 24/10.</summary>
         private static string HomeHtml(bool withFlash)
         {
             string deal = "<div><div><span>DEAL SỐC<br> MỖI NGÀY</span></div><div>" +
@@ -63,7 +63,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             api.Slots[461] = new()
             {
                 new CellphoneSFlashSaleSlot { ProductId = 1, Name = "OPPO Find X5 Pro", Thumbnail = "/o/p/oppo.png", IsActive = true, Sold = 3, MaxSlot = 10, NormalPrice = 15990000, SpecialPrice = 12990000, FlashPrice = 11990000 },
-                // Giá flash bị giấu (=0) → dùng giá đặc biệt
+                // Flash price hidden (=0) → use the special price
                 new CellphoneSFlashSaleSlot { ProductId = 2, Name = "SoundPEATS C30", IsActive = true, MaxSlot = 10, NormalPrice = 790000, SpecialPrice = 570000 },
                 new CellphoneSFlashSaleSlot { ProductId = 3, Name = "Đã tắt", IsActive = false, NormalPrice = 1, SpecialPrice = 1 },
                 new CellphoneSFlashSaleSlot { ProductId = 4, Name = "Không tra được link", IsActive = true, NormalPrice = 2, SpecialPrice = 1 }
@@ -76,7 +76,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         private static CellphoneSEventSource Source(FakeCellphoneSApi api, FakeRenderer renderer, FixedTime time)
             => new(api, renderer, NullLogger<CellphoneSEventSource>.Instance, time);
 
-        // Hot sale "Phụ kiện, PC" chạy 23/10 – 22h 24/10; "Gia dụng" đã hết hạn lúc 20h 24/10
+        // Hot sale "Phụ kiện, PC" runs 23/10 – 22h 24/10; "Gia dụng" expired at 20h 24/10
         private static FakeCellphoneSApi WithHotSales(FakeCellphoneSApi api)
         {
             api.HotSaleGroups.Add(new CellphoneSHotSaleGroupRef { GroupUd = "pk_flash_sale", Title = "HOT SALE CUỐI TUẦN – Phụ kiện, PC" });
@@ -90,8 +90,8 @@ namespace ePriTrackerBackend.Tests.Scraping
                 Items = new[]
                 {
                     new CellphoneSSaleOffItem { ProductId = 10, SalePrice = 6690000, Note = "Tặng túi chống sốc" },
-                    new CellphoneSSaleOffItem { ProductId = 11, SalePrice = 0 },   // không có giá hot sale → giá đang bán
-                    new CellphoneSSaleOffItem { ProductId = 12, SalePrice = 100 }  // không tra được link
+                    new CellphoneSSaleOffItem { ProductId = 11, SalePrice = 0 },   // no hot sale price → current selling price
+                    new CellphoneSSaleOffItem { ProductId = 12, SalePrice = 100 }  // link cannot be resolved
                 }
             };
             api.SaleOffGroups["hotsale_gia_dung"] = new CellphoneSSaleOffGroup
@@ -119,11 +119,11 @@ namespace ePriTrackerBackend.Tests.Scraping
 
             Assert.Equal(2, hot.Products.Count);
             var keyboard = hot.Products[0];
-            Assert.Equal(6690000m, keyboard.Price);           // giá hot sale
-            Assert.Equal(7990000m, keyboard.OriginalPrice);   // giá niêm yết
+            Assert.Equal(6690000m, keyboard.Price);           // hot sale price
+            Assert.Equal(7990000m, keyboard.OriginalPrice);   // list price
             Assert.Equal("Tặng túi chống sốc", keyboard.Description);
             Assert.Equal("https://cellphones.com.vn/ban-phim-co-akko.html", keyboard.Url);
-            Assert.Equal(990000m, hot.Products[1].Price);     // thiếu giá hot sale → giá đang bán
+            Assert.Equal(990000m, hot.Products[1].Price);     // no hot sale price → current selling price
         }
 
         [Fact]
@@ -138,10 +138,10 @@ namespace ePriTrackerBackend.Tests.Scraping
             time.Now = During.AddMinutes(15);
             var events = await source.GetLiveEventsAsync();
 
-            Assert.Contains(events, e => e.Url.Contains("#hotsale-pk_flash_sale")); // giữ lại, không để job xoá nhầm
+            Assert.Contains(events, e => e.Url.Contains("#hotsale-pk_flash_sale")); // kept, so the job does not delete it by mistake
             Assert.Contains(events, e => e.Url.Contains("#flashsale-461"));
 
-            time.Now = new DateTimeOffset(2026, 10, 24, 22, 5, 0, Vn); // kết quả cũ đã hết hạn → bỏ
+            time.Now = new DateTimeOffset(2026, 10, 24, 22, 5, 0, Vn); // old result expired → dropped
             Assert.DoesNotContain(await source.GetLiveEventsAsync(), e => e.Url.Contains("#hotsale-"));
         }
 
@@ -156,7 +156,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal("Flashsale Giá Sốc 2h (20-22h 24/10)", flash.Title);
             Assert.Equal("https://cellphones.com.vn/#flashsale-461", flash.Url);
             Assert.Equal(new DateTimeOffset(2026, 10, 24, 22, 0, 0, Vn), flash.EndsAt);
-            Assert.Equal(2, flash.Products.Count); // slot tắt và slot không có link bị bỏ
+            Assert.Equal(2, flash.Products.Count); // disabled slots and slots without a link are dropped
 
             var oppo = flash.Products[0];
             Assert.Equal(11990000m, oppo.Price);
@@ -164,7 +164,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal("Sold 3/10", oppo.Description);
             Assert.Equal("https://cellphones.com.vn/oppo-find-x5-pro.html", oppo.Url);
             Assert.Equal("https://cdn2.cellphones.com.vn/358x/media/catalog/product/o/p/oppo.png", oppo.ImageUrl);
-            Assert.Equal(570000m, flash.Products[1].Price); // giá flash giấu → giá đặc biệt
+            Assert.Equal(570000m, flash.Products[1].Price); // hidden flash price → special price
 
             Assert.Equal("DEAL SỐC MỖI NGÀY", events[1].Title);
             Assert.Null(events[1].EndsAt);
@@ -184,7 +184,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             time.Now = During + CellphoneSEventSource.HomeRenderInterval;
             await source.GetLiveEventsAsync();
 
-            Assert.Contains(second, e => e.Title == "DEAL SỐC MỖI NGÀY"); // dùng lại kết quả cũ, không render
+            Assert.Contains(second, e => e.Title == "DEAL SỐC MỖI NGÀY"); // reuses the old result, no render
             Assert.Equal(2, renderer.Calls);
         }
 
@@ -205,7 +205,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         public async Task ApiOk_HomePageFails_ReturnsFlashSaleAndPreviousDeal()
         {
             var api = ApiWithFlashSale();
-            // Khung kéo dài tới sáng hôm sau để vẫn còn chạy khi thời gian tiến thêm 2 giờ
+            // The slot lasts until the next morning so it is still running after time moves forward 2 hours
             api.Groups["flashsale_cuoituan1_t7"] = new CellphoneSFlashSaleGroup
             {
                 Ud = "flashsale_cuoituan1_t7",
@@ -224,7 +224,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Contains(events, e => e.Title.StartsWith("Flashsale"));
             Assert.Contains(events, e => e.Title == "DEAL SỐC MỖI NGÀY");
 
-            // Kết quả cũ quá hạn → thôi dùng (sự kiện cuốn chiếu tự hết hạn ở phía đồng bộ)
+            // Old result too old → no longer used (rolling events expire on the sync side)
             time.Now = During + CellphoneSEventSource.HomeEventsMaxAge;
             var later = await source.GetLiveEventsAsync();
             Assert.DoesNotContain(later, e => e.Title == "DEAL SỐC MỖI NGÀY");

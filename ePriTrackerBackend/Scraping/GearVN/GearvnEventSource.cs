@@ -5,28 +5,28 @@ using Microsoft.Extensions.Logging;
 namespace ePriTrackerBackend.Scraping.Gearvn
 {
     /// <summary>
-    /// Sự kiện GearVN TỰ ĐĂNG (như CellphoneS, không qua Admin): mỗi chương trình đang chạy trên https://gearvn.com/khuyen-mai
-    /// là một sự kiện, có giờ bắt đầu/kết thúc chính xác (startAt/endAt) → hết giờ hoặc GearVN gỡ thì job đồng bộ tự xoá.
-    /// - Danh sách: <see cref="MaxListPages"/> trang đầu (~25 chương trình), đọc payload Next.js bằng <see cref="GearvnPromotionParser"/>.
-    /// - Sản phẩm: chỉ sản phẩm chính (role "condition"), bỏ quà tặng/mua kèm; payload không có giá/ảnh → đọc trang sản phẩm
-    ///   (JSON-LD, <see cref="GearvnScraper"/>), tối đa <see cref="MaxProductsPerEvent"/> sản phẩm còn hàng mỗi chương trình,
-    ///   nhớ <see cref="ProductDetailsLifetime"/> (nhiều chương trình dùng chung sản phẩm, job chạy 15 phút/lần).
-    /// - Cả lượt đọc được nhớ <see cref="ResultLifetime"/> và chỉ một lượt chạy tại một thời điểm (job + người dùng mở sự kiện lúc cache trống).
-    /// Đọc trang danh sách đầu tiên lỗi / không thấy chương trình nào → ném lỗi (job giữ nguyên sự kiện cũ, không xoá).
+    /// AUTO-PUBLISHED GearVN events (like CellphoneS, not through the Admin): every running promotion on https://gearvn.com/khuyen-mai
+    /// is one event with exact start/end times (startAt/endAt) → when it ends or GearVN removes it, the sync job deletes it.
+    /// - List: the first <see cref="MaxListPages"/> pages (~25 promotions), Next.js payload read by <see cref="GearvnPromotionParser"/>.
+    /// - Products: only main products (role "condition"), skipping gifts/bundles; the payload has no price/image → read the product page
+    ///   (JSON-LD, <see cref="GearvnScraper"/>), at most <see cref="MaxProductsPerEvent"/> in-stock products per promotion,
+    ///   cached for <see cref="ProductDetailsLifetime"/> (many promotions share products, the job runs every 15 minutes).
+    /// - The whole run is cached for <see cref="ResultLifetime"/> and only one run happens at a time (job + a user opening events while the cache is empty).
+    /// Reading the first list page fails / no promotion found → throw (the job keeps the old events, deletes nothing).
     /// </summary>
     public sealed class GearvnEventSource : IAutoEventSource
     {
         public const int MaxListPages = 3;
         public const int MaxProductsPerEvent = 6;
-        private const int MaxProductCandidatesPerEvent = 10; // thử thêm vài sản phẩm phòng khi có cái hết hàng / lỗi
+        private const int MaxProductCandidatesPerEvent = 10; // try a few extra products in case some are out of stock / fail
         private const int MaxOfferLength = 90;
 
         public static readonly TimeSpan ProductDetailsLifetime = TimeSpan.FromHours(6);
         public static readonly TimeSpan ResultLifetime = TimeSpan.FromMinutes(10);
 
         /// <summary>
-        /// Sản phẩm đọc lỗi cũng được nhớ để không gọi lại ở mọi chương trình chứa nó và mọi lượt đồng bộ:
-        /// 404 (GearVN đã gỡ trang nhưng chương trình vẫn liệt kê) nhớ lâu; lỗi khác (mạng, bị chặn, trang lạ) nhớ ngắn rồi thử lại.
+        /// Failed product reads are cached too, so they are not retried in every promotion containing them and every sync run:
+        /// 404 (GearVN removed the page but the promotion still lists it) is cached long; other errors (network, blocked, unexpected page) briefly, then retried.
         /// </summary>
         public static readonly TimeSpan NotFoundLifetime = TimeSpan.FromHours(6);
         public static readonly TimeSpan FailureLifetime = TimeSpan.FromMinutes(30);
@@ -38,7 +38,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
 
         private readonly SemaphoreSlim _gate = new(1, 1);
 
-        // Product = null: lần đọc trước lỗi
+        // Product = null: the previous read failed
         private readonly ConcurrentDictionary<string, (ScrapedProduct Product, DateTimeOffset FetchedAt, TimeSpan Lifetime)> _productDetails = new(StringComparer.OrdinalIgnoreCase);
         private (IReadOnlyList<ScrapedEvent> Events, DateTimeOffset ReadAt)? _lastResult;
 
@@ -47,7 +47,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
         {
         }
 
-        /// <summary>Cho test: thay trang sản phẩm bằng scraper giả.</summary>
+        /// <summary>For tests: replace product pages with a fake scraper.</summary>
         public GearvnEventSource(IHttpClientFactory httpClientFactory, IPlatformScraper productScraper, ILogger<GearvnEventSource> logger, TimeProvider timeProvider = null)
         {
             _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
@@ -65,7 +65,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
             await _gate.WaitAsync(cancellationToken);
             try
             {
-                if (TryGetRecentResult(out recent)) return recent; // lượt khác vừa đọc xong trong lúc chờ
+                if (TryGetRecentResult(out recent)) return recent; // another run just finished while we were waiting
 
                 var now = _time.GetUtcNow();
                 var promotions = await ReadPromotionsAsync(cancellationToken);
@@ -84,13 +84,13 @@ namespace ePriTrackerBackend.Scraping.Gearvn
                         Title = promotion.Title,
                         Url = GearvnPromotionParser.PromotionUrl(promotion.Slug),
                         ImageUrl = promotion.BannerUrl,
-                        ImageIsBanner = !string.IsNullOrWhiteSpace(promotion.BannerUrl), // banner 16:9 riêng của chương trình
+                        ImageIsBanner = !string.IsNullOrWhiteSpace(promotion.BannerUrl), // the promotion's own 16:9 banner
                         EndsAt = promotion.EndAt,
                         Products = products
                     });
                 }
 
-                _logger.LogInformation("[GearVN] {Running}/{Total} chương trình khuyến mãi đang chạy, {WithProducts} có sản phẩm.",
+                _logger.LogInformation("[GearVN] {Running}/{Total} promotions running, {WithProducts} with products.",
                     running.Count, promotions.Count, events.Count(e => e.Products.Count > 0));
 
                 _lastResult = (events, _time.GetUtcNow());
@@ -126,14 +126,14 @@ namespace ePriTrackerBackend.Scraping.Gearvn
                 }
                 catch (Exception ex) when (page > 1 && ex is not OperationCanceledException)
                 {
-                    _logger.LogWarning("[GearVN] Không đọc được trang khuyến mãi {Page}: {Message}", page, ex.Message);
-                    break; // đã có trang 1 – dùng tạm phần đọc được
+                    _logger.LogWarning("[GearVN] Could not read promotion page {Page}: {Message}", page, ex.Message);
+                    break; // page 1 is already loaded – use what we have
                 }
 
                 if (promotions.Count == 0)
                 {
                     if (page == 1) throw new InvalidOperationException("Could not read any promotion from the GearVN promotions page (layout changed or blocked).");
-                    break; // hết trang
+                    break; // no more pages
                 }
                 all.AddRange(promotions);
             }
@@ -166,7 +166,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
                     Price = details.Price,
                     ImageUrl = details.ImageUrl,
                     Url = url,
-                    Description = offer, // thẻ sản phẩm hiện ưu đãi đi kèm, vd "Tặng chuột Logitech G304"
+                    Description = offer, // the product card shows the attached offer, e.g. "Tặng chuột Logitech G304"
                     IsAvailable = true
                 });
             }
@@ -176,7 +176,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
         private async Task<ScrapedProduct> GetProductDetailsAsync(string url, DateTimeOffset now, CancellationToken cancellationToken)
         {
             if (_productDetails.TryGetValue(url, out var cached) && now - cached.FetchedAt < cached.Lifetime)
-                return cached.Product; // null = lần trước đọc lỗi, chưa tới lúc thử lại
+                return cached.Product; // null = the previous read failed, not time to retry yet
 
             try
             {
@@ -189,14 +189,14 @@ namespace ePriTrackerBackend.Scraping.Gearvn
                 bool notFound = ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound };
                 var retryAfter = notFound ? NotFoundLifetime : FailureLifetime;
                 _productDetails[url] = (null, now, retryAfter);
-                _logger.LogWarning("[GearVN] Không đọc được sản phẩm khuyến mãi {Url}: {Message} – thử lại sau {Minutes} phút.",
+                _logger.LogWarning("[GearVN] Could not read promotion product {Url}: {Message} – retrying in {Minutes} minutes.",
                     url, ex.Message, retryAfter.TotalMinutes);
                 return null;
             }
         }
 
-        // Nội dung ưu đãi hiện trên thẻ sản phẩm: "offer" của chương trình (bỏ mã nội bộ đầu dòng, vd "PBK-20260619-0083 · ");
-        // không có thì tên quà tặng ("Tặng: Chuột G304", hoặc nhãn deal của quà, vd "Đồng giá 990.000đ: Bàn phím K3")
+        // Offer text shown on the product card: the promotion's "offer" (internal code prefix removed, e.g. "PBK-20260619-0083 · ");
+        // otherwise the gift name ("Tặng: Chuột G304", or the gift's deal label, e.g. "Đồng giá 990.000đ: Bàn phím K3")
         private static string DescribeOffer(GearvnPromotion promotion)
         {
             string offer = InternalCodePrefix.Replace(promotion.Offer ?? "", "").Trim();
@@ -218,7 +218,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
             return text.Length <= MaxOfferLength ? text : text[..(MaxOfferLength - 1)].TrimEnd() + "…";
         }
 
-        // ScrapedEvent.ExternalId là số; chương trình GearVN định danh bằng slug → băm ổn định (FNV-1a), không đổi giữa các lần chạy
+        // ScrapedEvent.ExternalId is numeric; GearVN promotions are identified by slug → stable hash (FNV-1a) that does not change between runs
         private static int StableId(string slug)
         {
             unchecked

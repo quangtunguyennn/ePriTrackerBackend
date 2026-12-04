@@ -1,8 +1,8 @@
 namespace ePriTrackerBackend.Scraping.Core
 {
     /// <summary>
-    /// Bảo đảm các request tới cùng một sàn cách nhau tối thiểu <see cref="MinInterval"/> (tính từ lúc bắt đầu request).
-    /// Một instance cho mỗi sàn, dùng chung giữa mọi HttpClient của sàn đó. MinInterval = 0 → không giới hạn.
+    /// Ensures requests to the same platform start at least <see cref="MinInterval"/> apart (measured from request start).
+    /// One instance per platform, shared by every HttpClient of that platform. MinInterval = 0 → no limit.
     /// </summary>
     public sealed class MinIntervalGate
     {
@@ -36,7 +36,7 @@ namespace ePriTrackerBackend.Scraping.Core
         }
     }
 
-    /// <summary>Gắn vào pipeline của named HttpClient: chờ tới lượt rồi mới gửi request.</summary>
+    /// <summary>Added to a named HttpClient pipeline: waits for its turn before sending the request.</summary>
     public sealed class RateLimitingHandler : DelegatingHandler
     {
         private readonly MinIntervalGate _gate;

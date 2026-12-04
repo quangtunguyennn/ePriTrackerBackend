@@ -13,16 +13,16 @@ namespace ePriTrackerBackend.Scraping
     public static class ScrapingServiceCollectionExtensions
     {
         /// <summary>
-        /// Đăng ký toàn bộ hạ tầng scraping: telemetry, các sàn TMĐT (strategy) và bộ chọn sàn.
+        /// Registers the whole scraping infrastructure: telemetry, platform strategies and the platform resolver.
         /// </summary>
         public static IServiceCollection AddScraping(this IServiceCollection services)
         {
-            // Telemetry: một instance duy nhất, cấp ra qua 2 interface (ghi / đọc)
+            // Telemetry: a single instance exposed through two interfaces (writer / reader)
             services.AddSingleton<ScraperMetricsService>();
             services.AddSingleton<IScraperMetrics>(sp => sp.GetRequiredService<ScraperMetricsService>());
             services.AddSingleton<IScraperMetricsReader>(sp => sp.GetRequiredService<ScraperMetricsService>());
 
-            // Sàn đang chặn (403/429 liên tục) → job giá tạm dừng cào sàn đó; một instance để giữ trạng thái qua các lượt job
+            // Platforms that keep blocking (403/429) are paused by the price job; singleton so the state survives between job runs
             services.AddSingleton<IPlatformBlockTracker, PlatformBlockTracker>();
 
             services.AddTikiScraper();
@@ -30,7 +30,7 @@ namespace ePriTrackerBackend.Scraping
             services.AddHacomScraper();
             services.AddGearvnScraper();
 
-            // Bộ chọn sàn nhận tất cả IPlatformScraper đã đăng ký ở trên
+            // The resolver receives every IPlatformScraper registered above
             services.AddSingleton<IPlatformScraperResolver, PlatformScraperResolver>();
 
             return services;
@@ -38,7 +38,7 @@ namespace ePriTrackerBackend.Scraping
 
         private static IServiceCollection AddTikiScraper(this IServiceCollection services)
         {
-            // HttpClient cho Tiki qua IHttpClientFactory (kèm giới hạn tốc độ theo cấu hình, mặc định không giới hạn)
+            // Tiki HttpClient via IHttpClientFactory (rate limit from configuration, unlimited by default)
             services.AddPlatformHttpClient(TikiScraper.PlatformName, TikiHttpFetchStrategy.HttpClientName, client =>
             {
                 client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
@@ -49,7 +49,7 @@ namespace ePriTrackerBackend.Scraping
             services.AddSingleton<TikiHttpFetchStrategy>();
             services.AddSingleton<TikiPlaywrightFetchStrategy>();
 
-            // Hybrid Scraping của Tiki – thứ tự mảng = thứ tự fallback: HttpClient (nhanh) → Playwright (tàng hình)
+            // Tiki hybrid scraping – array order = fallback order: HttpClient (fast) → Playwright (real browser)
             services.AddKeyedSingleton<IHybridFetcher>(TikiScraper.PlatformName, (sp, _) => new HybridFetcher(
                 new IFetchStrategy[]
                 {
@@ -60,7 +60,7 @@ namespace ePriTrackerBackend.Scraping
                 sp.GetRequiredService<ILogger<HybridFetcher>>(),
                 TikiScraper.PlatformName));
 
-            // Một instance TikiScraper phục vụ cả 2 vai trò: strategy sản phẩm và nguồn sự kiện
+            // One TikiScraper instance serves both roles: product strategy and event source
             services.AddSingleton<TikiScraper>();
             services.AddSingleton<IPlatformScraper>(sp => sp.GetRequiredService<TikiScraper>());
             services.AddSingleton<IEventScraper>(sp => sp.GetRequiredService<TikiScraper>());
@@ -70,7 +70,7 @@ namespace ePriTrackerBackend.Scraping
 
         private static IServiceCollection AddCellphoneSScraper(this IServiceCollection services)
         {
-            // Trang HTML có JSON-LD – không cần Playwright. Tốc độ theo "Scraping:Platforms:CellphoneS:MinIntervalMs".
+            // HTML pages with JSON-LD – no Playwright needed. Rate limit from "Scraping:Platforms:CellphoneS:MinIntervalMs".
             services.AddPlatformHttpClient(CellphoneSScraper.PlatformName, CellphoneSScraper.PlatformName, client =>
             {
                 client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
@@ -93,7 +93,7 @@ namespace ePriTrackerBackend.Scraping
                 sp.GetRequiredService<ILogger<HybridFetcher>>(),
                 CellphoneSScraper.PlatformName));
 
-            // GraphQL nội bộ (tìm kiếm, flash sale, giá theo lô) – CHUNG giới hạn tốc độ với trang web CellphoneS
+            // Internal GraphQL API (search, flash sales, batch prices) – SHARES the rate limit with the CellphoneS website
             services.AddPlatformHttpClient(CellphoneSScraper.PlatformName, CellphoneSApi.HttpClientName, client =>
             {
                 client.BaseAddress = new Uri(CellphoneSApi.BaseAddress);
@@ -108,14 +108,14 @@ namespace ePriTrackerBackend.Scraping
             services.AddSingleton<CellphoneSScraper>();
             services.AddSingleton<IPlatformScraper>(sp => sp.GetRequiredService<CellphoneSScraper>());
 
-            // Sự kiện tự đăng từ trang chủ (cần trình duyệt vì dữ liệu nạp bằng JavaScript)
+            // Auto-published events from the home page (needs a browser because the data is loaded by JavaScript)
             services.AddPageRenderer();
             services.AddSingleton<IAutoEventSource, CellphoneSEventSource>();
 
             return services;
         }
 
-        /// <summary>Một trình duyệt Playwright dùng chung, cấp qua 2 interface: render HTML và đọc phản hồi API của trang.</summary>
+        /// <summary>One shared Playwright browser exposed through two interfaces: render HTML and read the page's API responses.</summary>
         private static IServiceCollection AddPageRenderer(this IServiceCollection services)
         {
             services.TryAddSingleton<PlaywrightPageRenderer>();
@@ -126,7 +126,7 @@ namespace ePriTrackerBackend.Scraping
 
         private static IServiceCollection AddHacomScraper(this IServiceCollection services)
         {
-            // Trang HTML có JSON-LD – dùng HtmlJsonLdFetchStrategy tương tự CellphoneS
+            // HTML pages with JSON-LD – uses HtmlJsonLdFetchStrategy like CellphoneS
             services.AddPlatformHttpClient(HacomScraper.PlatformName, HacomScraper.PlatformName, client =>
             {
                 client.DefaultRequestHeaders.Add("User-Agent", HacomScraper.HonestUserAgent);
@@ -147,7 +147,7 @@ namespace ePriTrackerBackend.Scraping
             services.AddSingleton<HacomScraper>();
             services.AddSingleton<IPlatformScraper>(sp => sp.GetRequiredService<HacomScraper>());
 
-            // Sự kiện tự đăng: API trang /deal (gọi thẳng như trình duyệt; lỗi thì mở trang bằng Playwright), chung nhịp với trang web HACOM
+            // Auto-published events: the /deal page API (called like a browser does; on error the page is opened with Playwright), same rate limit as the HACOM website
             services.AddPlatformHttpClient(HacomScraper.PlatformName, HacomEventSource.HttpClientName, client =>
             {
                 client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
@@ -163,7 +163,7 @@ namespace ePriTrackerBackend.Scraping
 
         private static IServiceCollection AddGearvnScraper(this IServiceCollection services)
         {
-            // Trang sản phẩm có JSON-LD (Product + Offer) → HtmlJsonLdFetchStrategy; tìm kiếm đọc HTML bằng cùng HttpClient này
+            // Product pages with JSON-LD (Product + Offer) → HtmlJsonLdFetchStrategy; search reads HTML with the same HttpClient
             services.AddPlatformHttpClient(GearvnScraper.PlatformName, GearvnScraper.PlatformName, client =>
             {
                 client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
@@ -180,7 +180,7 @@ namespace ePriTrackerBackend.Scraping
             services.AddSingleton<GearvnScraper>();
             services.AddSingleton<IPlatformScraper>(sp => sp.GetRequiredService<GearvnScraper>());
 
-            // Sự kiện tự đăng: chương trình khuyến mãi trang /khuyen-mai (job "sync-auto-events-job" như CellphoneS)
+            // Auto-published events: promotions on the /khuyen-mai page (job "sync-auto-events-job", like CellphoneS)
             services.AddSingleton<IAutoEventSource>(sp => new GearvnEventSource(
                 sp.GetRequiredService<IHttpClientFactory>(),
                 sp.GetRequiredService<GearvnScraper>(),
@@ -190,9 +190,9 @@ namespace ePriTrackerBackend.Scraping
         }
 
         /// <summary>
-        /// Named HttpClient của một sàn + giới hạn tốc độ đọc từ "Scraping:Platforms:{platform}:MinIntervalMs"
-        /// (thiếu cấu hình → 0 = không giới hạn). Bộ đếm thời gian là singleton theo SÀN nên mọi HttpClient của cùng sàn
-        /// (vd trang web + API) dùng chung một nhịp.
+        /// Named HttpClient for one platform plus a rate limit read from "Scraping:Platforms:{platform}:MinIntervalMs"
+        /// (missing → 0 = unlimited). The gate is a singleton PER PLATFORM, so every HttpClient of that platform
+        /// (e.g. website + API) shares one pace.
         /// </summary>
         private static IHttpClientBuilder AddPlatformHttpClient(this IServiceCollection services, string platform, string httpClientName, Action<HttpClient> configure)
         {

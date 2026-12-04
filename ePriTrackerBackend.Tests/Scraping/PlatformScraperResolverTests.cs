@@ -5,7 +5,7 @@ namespace ePriTrackerBackend.Tests.Scraping
 {
     public class PlatformScraperResolverTests
     {
-        /// <summary>Strategy giả: nhận link chứa host đã cho – mô phỏng thêm sàn mới mà không sửa resolver (OCP).</summary>
+        /// <summary>Fake strategy: accepts links containing the given host – simulates adding a platform without changing the resolver (OCP).</summary>
         private sealed class FakeScraper : IPlatformScraper
         {
             private readonly string _host;
@@ -17,7 +17,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             public Task<ScrapedProduct> GetProductAsync(string productUrl, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         }
 
-        /// <summary>Strategy giả có thêm khả năng tìm kiếm.</summary>
+        /// <summary>Fake strategy that can also search.</summary>
         private sealed class SearchableFakeScraper : ISearchablePlatformScraper
         {
             private readonly FakeScraper _inner;

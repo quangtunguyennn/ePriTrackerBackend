@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ePriTrackerBackend.Tests.Services
 {
-    /// <summary>Sản phẩm bị gỡ khỏi sàn: 5 lần "không còn" cách đều 6 giờ, trải trên ít nhất 24 giờ → đánh dấu, ngưng cào, báo người theo dõi.</summary>
+    /// <summary>Product removed from the platform: 5 "gone" checks 6 hours apart, spanning at least 24 hours → flagged, crawling stopped, trackers notified.</summary>
     public class DelistedProductTests : IDisposable
     {
         private static readonly DateTimeOffset T0 = new(2026, 11, 17, 8, 0, 0, TimeSpan.FromHours(7));
@@ -48,7 +48,7 @@ namespace ePriTrackerBackend.Tests.Services
 
         private Product Reload(Product p) => _db.Fresh().Product.Single(x => x.ProductId == p.ProductId);
 
-        // ===== Quy tắc đếm (hàm thuần, đồng hồ cố định) =====
+        // ===== Counting rule (pure function, fixed clock) =====
 
         [Fact]
         public void FiveChecks_SixHoursApart_DelistOnTheFifth()
@@ -60,15 +60,15 @@ namespace ePriTrackerBackend.Tests.Services
             {
                 Assert.False(PriceCrawlerWorker.MarkNotFound(product, now));
                 Assert.Equal(i, product.NotFoundCount);
-                Assert.Equal(now + PriceCrawlerWorker.NotFoundRecheckInterval, product.NextCrawlAt); // hẹn lại sau 6 giờ
+                Assert.Equal(now + PriceCrawlerWorker.NotFoundRecheckInterval, product.NextCrawlAt); // rescheduled after 6 hours
                 now = product.NextCrawlAt!.Value;
             }
 
-            Assert.Equal(T0.AddHours(24), now);                       // lần 5 đúng 24 giờ sau lần 1
+            Assert.Equal(T0.AddHours(24), now);                       // check 5 is exactly 24 hours after check 1
             Assert.True(PriceCrawlerWorker.MarkNotFound(product, now));
             Assert.True(product.IsDelisted);
             Assert.Equal(now, product.DelistedAt);
-            Assert.Null(product.NextCrawlAt);                          // ngưng cào
+            Assert.Null(product.NextCrawlAt);                          // crawling stopped
             Assert.Equal(T0, product.FirstNotFoundAt);
         }
 
@@ -85,7 +85,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.True(PriceCrawlerWorker.MarkNotFound(product, T0.AddHours(26)));
         }
 
-        // ===== Job giá =====
+        // ===== Price job =====
 
         [Fact]
         public async Task NotFound_CountsOnce_KeepsPrice_RechecksInSixHours()
@@ -101,7 +101,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.NotNull(p.FirstNotFoundAt);
             Assert.False(p.IsDelisted);
             Assert.Equal(1000m, p.LatestPrice);
-            Assert.True(p.IsInStock);                                  // không phải hết hàng
+            Assert.True(p.IsInStock);                                  // not out of stock
             Assert.InRange(p.NextCrawlAt!.Value - before, TimeSpan.FromHours(5.9), TimeSpan.FromHours(6.1));
             Assert.Empty(_notifications.Delisted);
         }
@@ -124,7 +124,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.Null(p.NextCrawlAt);
             Assert.Equal(new[] { product.ProductId }, _notifications.Delisted);
 
-            // Lượt sau không cào nữa
+            // The next run does not crawl it any more
             _scraper.RequestedUrls.Clear();
             await Job().ProcessPendingProductsAsync();
             Assert.Empty(_scraper.RequestedUrls);
@@ -136,7 +136,7 @@ namespace ePriTrackerBackend.Tests.Services
             var product = Tracked("1");
             var stored = _db.Context.Product.Find(product.ProductId)!;
             stored.IsDelisted = true;
-            stored.NextCrawlAt = DateTimeOffset.UtcNow.AddMinutes(-5);  // dữ liệu lạ: vẫn có lịch
+            stored.NextCrawlAt = DateTimeOffset.UtcNow.AddMinutes(-5);  // unusual data: still has a schedule
             _db.Context.SaveChanges();
             _scraper.Products[FakePlatformScraper.Normalized("1")] = new ScrapedProduct { Price = 1 };
 
@@ -172,14 +172,14 @@ namespace ePriTrackerBackend.Tests.Services
             stored.NotFoundCount = 2;
             stored.FirstNotFoundAt = DateTimeOffset.UtcNow.AddHours(-7);
             _db.Context.SaveChanges();
-            // không có trong Products và không phải 404 → lỗi mạng ("Lấy dữ liệu thất bại.")
+            // not in Products and not a 404 → network error ("Lấy dữ liệu thất bại.")
 
             var before = DateTimeOffset.UtcNow;
             await Job().ProcessPendingProductsAsync();
 
             var p = Reload(product);
             Assert.Equal(2, p.NotFoundCount);
-            Assert.InRange(p.NextCrawlAt!.Value - before, TimeSpan.FromMinutes(29), TimeSpan.FromMinutes(31)); // thử lại 30 phút như cũ
+            Assert.InRange(p.NextCrawlAt!.Value - before, TimeSpan.FromMinutes(29), TimeSpan.FromMinutes(31)); // retried after 30 minutes as before
         }
 
         [Fact]
@@ -203,7 +203,7 @@ namespace ePriTrackerBackend.Tests.Services
     using ePriTrackerBackend.Models.DTOs;
     using ePriTrackerBackend.Services.Products;
 
-    /// <summary>Thêm lại sản phẩm đã đánh dấu "không còn trên sàn".</summary>
+    /// <summary>Adding again a product flagged "gone from the platform".</summary>
     public class DelistedRetrackTests : IDisposable
     {
         private readonly TestDb _db = new();
@@ -263,7 +263,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.False(p.IsDelisted);
             Assert.Null(p.DelistedAt);
             Assert.Equal(0, p.NotFoundCount);
-            Assert.NotNull(p.NextCrawlAt); // job giá cào lại ngay
+            Assert.NotNull(p.NextCrawlAt); // the price job crawls it right away
             Assert.Single(_db.Fresh().Item);
         }
 

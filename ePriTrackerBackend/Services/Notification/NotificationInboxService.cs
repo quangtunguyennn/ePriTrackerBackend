@@ -4,13 +4,13 @@ using ePriTrackerBackend.Repositories;
 
 namespace ePriTrackerBackend.Services.Notification
 {
-    /// <summary>Hộp thông báo của MỘT người dùng (chuông trên Navbar): xem, đếm chưa đọc, đánh dấu đã đọc.</summary>
+    /// <summary>Notification inbox of ONE user (bell in the Navbar): list, count unread, mark as read.</summary>
     public interface INotificationInboxService
     {
         Task<NotificationPageDTO> GetPageAsync(Guid userId, int take, DateTimeOffset? before, CancellationToken cancellationToken = default);
         Task<int> GetUnreadCountAsync(Guid userId, CancellationToken cancellationToken = default);
 
-        /// <returns>false nếu không có thông báo này hoặc không phải của người dùng.</returns>
+        /// <returns>false if the notification does not exist or does not belong to the user.</returns>
         Task<bool> MarkReadAsync(Guid userId, Guid notificationId, CancellationToken cancellationToken = default);
 
         Task MarkAllReadAsync(Guid userId, CancellationToken cancellationToken = default);
@@ -86,14 +86,14 @@ namespace ePriTrackerBackend.Services.Notification
                 await NotifyOtherTabsAsync(userId);
         }
 
-        // Người dùng mở nhiều tab/thiết bị: tab khác cũng cập nhật số chưa đọc. Lỗi đẩy không làm hỏng thao tác.
+        // The user may have several tabs/devices open: the other tabs update their unread count too. A push error does not break the action.
         private async Task NotifyOtherTabsAsync(Guid userId)
         {
             try { await _publisher.NotifyChangedAsync(new[] { userId }); }
-            catch { /* realtime chỉ là tiện ích */ }
+            catch { /* realtime is only a convenience */ }
         }
 
-        // Dữ liệu lỗi/không phải object → coi như không có (FE dùng Title/Content)
+        // Broken data / not an object → treated as empty (the FE uses Title/Content)
         private static JsonElement? ParseData(string data)
         {
             if (string.IsNullOrWhiteSpace(data)) return null;

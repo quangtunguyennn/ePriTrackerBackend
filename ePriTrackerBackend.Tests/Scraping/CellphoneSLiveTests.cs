@@ -10,8 +10,8 @@ using Xunit.Abstractions;
 namespace ePriTrackerBackend.Tests.Scraping
 {
     /// <summary>
-    /// Chạy THẬT trên trang chủ CellphoneS (Playwright + mạng) – kiểm tra bộ đọc còn khớp giao diện hiện tại.
-    /// Mặc định bỏ qua; bật bằng biến môi trường EPRI_LIVE_TESTS=1.
+    /// Runs FOR REAL against the CellphoneS home page (Playwright + network) – checks the parser still matches the current layout.
+    /// Skipped by default; enable with the environment variable EPRI_LIVE_TESTS=1.
     /// </summary>
     public class CellphoneSLiveTests
     {
@@ -26,7 +26,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             await using var renderer = new PlaywrightPageRenderer(NullLogger<PlaywrightPageRenderer>.Instance);
             string html = await renderer.RenderAsync(CellphoneSHomeEventParser.HomeUrl);
             if (Environment.GetEnvironmentVariable("EPRI_LIVE_DUMP") is { Length: > 0 } dumpPath)
-                await File.WriteAllTextAsync(dumpPath, html); // lưu HTML đã render để soi khi bộ đọc sai
+                await File.WriteAllTextAsync(dumpPath, html); // save the rendered HTML to inspect when the parser breaks
             var events = CellphoneSHomeEventParser.Parse(html, DateTimeOffset.UtcNow);
 
             Assert.NotEmpty(events);
@@ -43,11 +43,11 @@ namespace ePriTrackerBackend.Tests.Scraping
             }
         }
 
-        // ---------- GraphQL nội bộ ----------
+        // ---------- Internal GraphQL ----------
 
         private static bool Live => Environment.GetEnvironmentVariable("EPRI_LIVE_TESTS") == "1";
 
-        /// <summary>DI giống app (HttpClient có giới hạn tốc độ 1 request/giây như cấu hình thật).</summary>
+        /// <summary>DI like the app (HttpClient rate-limited to 1 request/second like the real configuration).</summary>
         private static ServiceProvider Services()
             => new ServiceCollection()
                 .AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -91,7 +91,7 @@ namespace ePriTrackerBackend.Tests.Scraping
 
             foreach (string url in urls)
             {
-                var page = await scraper.GetProductAsync(url); // JSON-LD để đối chiếu
+                var page = await scraper.GetProductAsync(url); // JSON-LD for comparison
                 prices.TryGetValue(url, out var api);
                 _output.WriteLine($"{url}\n   API: id={api?.PlatformProductId} giá={api?.Product.Price:N0} còn hàng={api?.Product.IsInStock} | JSON-LD: giá={page.Price:N0} còn hàng={page.IsInStock}");
                 Assert.NotNull(api);
@@ -121,7 +121,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             var target = programs.Where(p => p.IsActive && p.EndsAt > DateTimeOffset.UtcNow).OrderBy(p => p.StartsAt).FirstOrDefault();
             if (target == null) { _output.WriteLine("Không có khung flash sale sắp/đang chạy."); return; }
 
-            // Đặt "bây giờ" vào giữa khung để chạy trọn luồng (trước giờ mở bán giá flash bị giấu → dùng giá đặc biệt)
+            // Put "now" in the middle of the slot to run the whole flow (before the sale opens the flash price is hidden → special price is used)
             var source = new CellphoneSEventSource(api, new FailingRenderer(), NullLogger<CellphoneSEventSource>.Instance,
                 new FixedTime(target.StartsAt.AddMinutes(1)));
             var events = await source.GetLiveEventsAsync();

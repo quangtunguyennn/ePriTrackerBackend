@@ -10,29 +10,29 @@ using Microsoft.Extensions.Logging;
 namespace ePriTrackerBackend.Scraping.Hacom
 {
     /// <summary>
-    /// Strategy cho HACOM: đọc dữ liệu schema.org (JSON-LD) trong trang sản phẩm,
-    /// và tìm kiếm sản phẩm (cho gợi ý) bằng cách render trang tìm kiếm bằng Playwright rồi đọc HTML.
+    /// HACOM strategy: reads schema.org data (JSON-LD) from the product page,
+    /// and searches products (for suggestions) by rendering the search page with Playwright and reading the HTML.
     /// </summary>
     public class HacomScraper : ISearchablePlatformScraper
     {
         public const string PlatformName = "HACOM";
 
         /// <summary>
-        /// User-Agent tự xưng đúng danh tính khi tải trang sản phẩm (không giả trình duyệt). 28/11/2026: Cloudflare trả 403 cho
-        /// request của app gửi UA "Chrome 120" (UA nói Chrome nhưng kết nối không phải Chrome), trong khi request thường vẫn được 200.
-        /// Nếu UA thật vẫn bị 403 → HACOM không cho phép, PlatformBlockTracker tự tạm dừng, không lách.
+        /// User-Agent that honestly identifies the app when loading product pages (no browser impersonation). 28/11/2026: Cloudflare returned 403 to
+        /// app requests sending a "Chrome 120" UA (the UA claims Chrome but the connection is not Chrome), while normal requests still got 200.
+        /// If the honest UA still gets 403 → HACOM does not allow it, PlatformBlockTracker pauses automatically, no workaround.
         /// </summary>
         public const string HonestUserAgent = "ePriTracker/1.0 (student price-tracking project; +https://github.com/quangtunguyennn/ePriTracker)";
 
-        /// <summary>Thuộc tính HtmlJsonLdFetchStrategy gắn thêm vào JSON: HTML mô tả đầy đủ (JSON-LD chỉ có 1 câu SEO).</summary>
+        /// <summary>Property HtmlJsonLdFetchStrategy adds to the JSON: full description HTML (JSON-LD only has one SEO sentence).</summary>
         public const string DescriptionHtmlField = "x-descriptionHtml";
 
-        /// <summary>Đường dẫn XPath đến khối mô tả sản phẩm của HACOM.</summary>
+        /// <summary>XPath to HACOM's product description block.</summary>
         public const string DescriptionXPath = "//div[contains(@class, 'product-desc')] | //div[@id='tab-content-desc']";
 
         /// <summary>
-        /// Mẫu URL trang tìm kiếm, {0} = từ khoá đã mã hoá URL. Ghi đè được bằng cấu hình "Scraping:Platforms:HACOM:SearchUrlTemplate"
-        /// (không cần biên dịch lại). Đã xác minh 31/10/2026: /tim?q=... đúng trang kết quả; robots.txt cho phép (chỉ chặn /api/, /ajax/, /admin/).
+        /// Search page URL template, {0} = URL-encoded keyword. Can be overridden with "Scraping:Platforms:HACOM:SearchUrlTemplate"
+        /// (no recompile needed). Verified 31/10/2026: /tim?q=... is the result page; robots.txt allows it (only /api/, /ajax/, /admin/ are blocked).
         /// </summary>
         private const string DefaultSearchUrlTemplate = "https://hacom.vn/tim?q={0}";
 
@@ -90,10 +90,10 @@ namespace ePriTrackerBackend.Scraping.Hacom
         }
 
         /// <summary>
-        /// Render trang tìm kiếm bằng Playwright (<see cref="PageRenderOptions.Search"/>). Trang tìm kiếm HACOM (Next.js) nạp kết quả
-        /// bằng JavaScript – HTML tải bằng HttpClient chỉ có khung trang (kiểm tra 31/10/2026) nên không thử HttpClient trước nữa
-        /// (tốn ~1 giây + ~900 KB mỗi lần mà luôn rỗng). Dữ liệu lấy qua /api/ – robots.txt chặn → không gọi thẳng API.
-        /// Không đi qua HybridFetcher nên không ghi telemetry.
+        /// Renders the search page with Playwright (<see cref="PageRenderOptions.Search"/>). HACOM's search page (Next.js) loads results
+        /// with JavaScript – HTML fetched with HttpClient only has the page shell (checked 31/10/2026), so HttpClient is no longer tried first
+        /// (~1 second + ~900 KB each time, always empty). Data comes from /api/ – blocked by robots.txt → the API is not called directly.
+        /// Does not go through HybridFetcher, so no telemetry is recorded.
         /// </summary>
         public async Task<IReadOnlyList<ScrapedProduct>> SearchAsync(string keyword, int limit, FetchOptions options = null, CancellationToken cancellationToken = default)
         {
@@ -104,7 +104,7 @@ namespace ePriTrackerBackend.Scraping.Hacom
 
             string html = await _renderer.RenderAsync(searchUrl, PageRenderOptions.Search, cancellationToken);
             var results = SearchResultHtmlParser.Parse(html, searchUrl, ResolveProductLink, limit);
-            _logger.LogInformation("[HACOM] Tìm '{Keyword}': {Count} sản phẩm bằng Playwright ({Ms}ms)", keyword, results.Count, sw.ElapsedMilliseconds);
+            _logger.LogInformation("[HACOM] Search '{Keyword}': {Count} products via Playwright ({Ms}ms)", keyword, results.Count, sw.ElapsedMilliseconds);
 
             if (results.Count == 0)
                 SearchResultHtmlParser.DumpForDebug(_logger, PlatformName, searchUrl, html);
@@ -112,7 +112,7 @@ namespace ePriTrackerBackend.Scraping.Hacom
             return results;
         }
 
-        // Chỉ nhận link trang sản phẩm của HACOM; trả link chuẩn hoá + slug làm mã ngoài (giống GetProductAsync)
+        // Accept only HACOM product page links; return the canonical link + slug as the external ID (same as GetProductAsync)
         private static (string Url, string ExternalId)? ResolveProductLink(string url)
         {
             if (HacomUrlParser.IsHacomUrl(url) && HacomUrlParser.TryGetSlug(url, out var slug))
@@ -122,7 +122,7 @@ namespace ePriTrackerBackend.Scraping.Hacom
         }
 
         /// <summary>
-        /// schema.org ItemAvailability. Thống nhất logic có hàng/hết hàng/đặt trước.
+        /// schema.org ItemAvailability. One shared rule for in stock / out of stock / pre-order.
         /// </summary>
         public static bool? ParseAvailability(string availability)
         {
@@ -137,7 +137,7 @@ namespace ePriTrackerBackend.Scraping.Hacom
         }
 
         /// <summary>
-        /// Giá trong JSON-LD có thể là chuỗi hoặc số.
+        /// The JSON-LD price can be a string or a number.
         /// </summary>
         private static decimal? ParsePrice(JsonElement offer)
         {

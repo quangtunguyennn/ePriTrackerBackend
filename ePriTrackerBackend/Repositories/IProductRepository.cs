@@ -3,34 +3,34 @@
 namespace ePriTrackerBackend.Repositories
 {
     /// <summary>
-    /// Truy cập bảng Product. Chỉ làm việc với DB – việc cào dữ liệu nằm ở tầng Service/Scraping.
+    /// Access to the Product table. Database work only – scraping lives in the Service/Scraping layers.
     /// </summary>
     public interface IProductRepository
     {
-        /// <summary>Đọc (không theo dõi thay đổi).</summary>
+        /// <summary>Read-only (no change tracking).</summary>
         Task<Product> FindByIdAsync(Guid productId);
 
-        /// <summary>Có theo dõi thay đổi – sửa rồi lưu bằng IUnitOfWork.</summary>
+        /// <summary>With change tracking – modify, then save with IUnitOfWork.</summary>
         Task<Product> FindForUpdateAsync(Guid productId);
 
-        /// <summary>Có theo dõi thay đổi.</summary>
+        /// <summary>With change tracking.</summary>
         Task<Product> FindByLinkAsync(string productLink);
 
         void Add(Product product);
 
-        // BỔ SUNG PHƯƠNG THỨC NÀY
+        // Marks the product as modified; save with IUnitOfWork.
         void Update(Product product);
 
-        /// <summary>Sản phẩm user đang theo dõi, mới thêm trước.</summary>
+        /// <summary>Products the user tracks, newest first.</summary>
         Task<List<Product>> GetTrackedByUserAsync(Guid userId);
 
-        /// <summary>Mọi sản phẩm đang có ít nhất một người theo dõi (cho job Hangfire).</summary>
-        /// <param name="asTracking">true khi job sẽ cập nhật giá rồi lưu.</param>
+        /// <summary>Every product tracked by at least one user (for Hangfire jobs).</summary>
+        /// <param name="asTracking">true when the job will update prices and save.</param>
         Task<List<Product>> GetAllTrackedAsync(bool asTracking, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Sản phẩm đến hạn cào theo Tier (có người theo dõi, NextCrawlAt ≤ <paramref name="now"/>), hạn sớm nhất trước.
-        /// Có theo dõi thay đổi – job cập nhật giá + lịch cào rồi lưu.
+        /// Products due for tier crawling (tracked, NextCrawlAt ≤ <paramref name="now"/>), earliest first.
+        /// With change tracking – the job updates price + schedule and saves.
         /// </summary>
         Task<List<Product>> GetDueForCrawlAsync(DateTimeOffset now, int take, CancellationToken cancellationToken = default);
     }

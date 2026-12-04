@@ -9,40 +9,40 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
 {
     /// <summary>
     /// Strategy cho CellphoneS:
-    /// - Chi tiết sản phẩm: đọc schema.org (JSON-LD) + mô tả HTML trong trang sản phẩm (ổn định, dùng khi thêm sản phẩm và làm dự phòng).
-    /// - Tìm kiếm (gợi ý) và giá theo lô (job giá): qua GraphQL nội bộ <see cref="ICellphoneSApi"/>.
+    /// - Product details: reads schema.org (JSON-LD) plus the HTML description of the product page (stable; used when adding products and as a fallback).
+    /// - Search (suggestions) and batch prices (price job): through the internal GraphQL API <see cref="ICellphoneSApi"/>.
     /// </summary>
     public class CellphoneSScraper : ISearchablePlatformScraper, IBatchPriceScraper
     {
-        /// <summary>Số mã sản phẩm mỗi request lấy giá theo lô.</summary>
+        /// <summary>Product IDs per batch price request.</summary>
         public const int BatchSize = 50;
 
-        /// <summary>Câu tìm không ra kết quả → bỏ dần từ cuối, tối đa chừng này lần gọi; ngắn hơn MinSearchWords thì thôi.</summary>
+        /// <summary>A query without results → drop words from the end, at most this many calls; stop below MinSearchWords.</summary>
         private const int MaxSearchAttempts = 3;
         private const int MinSearchWords = 2;
         private const string NewCondition = "Mới";
 
         public const string PlatformName = "CellphoneS";
 
-        /// <summary>Thuộc tính HtmlJsonLdFetchStrategy gắn thêm vào JSON: HTML mô tả đầy đủ (JSON-LD chỉ có 1 câu SEO).</summary>
+        /// <summary>Property added to the JSON by HtmlJsonLdFetchStrategy: full description HTML (JSON-LD only has one SEO sentence).</summary>
         public const string DescriptionHtmlField = "x-descriptionHtml";
 
-        /// <summary>"Tính năng nổi bật" + bài viết chi tiết. Máy cũ / sản phẩm ngừng bán không có 2 khối này.</summary>
+        /// <summary>"Key features" plus the detailed article. Old models / discontinued products have neither block.</summary>
         public const string DescriptionXPath = "//div[@id='cpsKsp'] | //div[@id='cpsContentSEO']";
 
-        /// <summary>Thuộc tính HtmlJsonLdFetchStrategy gắn thêm: mảng URL ảnh gallery (JSON-LD chỉ có 1 ảnh nhỏ 200px).</summary>
+        /// <summary>Property added by HtmlJsonLdFetchStrategy: gallery image URLs (JSON-LD only has one small 200px image).</summary>
         public const string GalleryField = "x-galleryImages";
 
         /// <summary>
-        /// Gallery trang sản phẩm (khảo sát 03/12/2026): mỗi slide là div.spotlight, data-src = URL ảnh gốc, đúng thứ tự hiển thị.
+        /// Product page gallery (checked 03/12/2026): every slide is a div.spotlight whose data-src is the original image, in display order.
         /// </summary>
         public static readonly HtmlListField GalleryList = new("//div[contains(concat(' ', normalize-space(@class), ' '), ' spotlight ')][@data-src]", "data-src");
 
-        /// <summary>Thuộc tính HtmlJsonLdFetchStrategy gắn thêm: mảng câu "Tính năng nổi bật".</summary>
+        /// <summary>Property added by HtmlJsonLdFetchStrategy: "key features" lines.</summary>
         public const string HighlightsField = "x-highlights";
 
         /// <summary>
-        /// "Tính năng nổi bật": giao diện mới div.key-selling-points &gt; ul &gt; li (03/12/2026); giao diện cũ #cpsKsp giữ làm dự phòng.
+        /// "Key features": new layout div.key-selling-points &gt; ul &gt; li (03/12/2026); the old #cpsKsp layout is kept as a fallback.
         /// </summary>
         public static readonly HtmlListField HighlightsList = new(
             "//div[contains(concat(' ', normalize-space(@class), ' '), ' key-selling-points ')]//li | //div[@id='cpsKsp']//li");
@@ -59,8 +59,8 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         }
 
         /// <summary>
-        /// Tìm bằng ô tìm kiếm của CellphoneS. Công cụ tìm của họ khớp chặt (tên dài / mã cấu hình lạ → 0 kết quả)
-        /// nên rút gọn dần từ khoá. Chỉ lấy hàng mới (gợi ý hàng cũ cho sản phẩm mới là sai so sánh).
+        /// Searches with the CellphoneS search box. Their search matches strictly (long names / unusual model codes → 0 results),
+        /// so the keyword is shortened step by step. Only new products (suggesting used items for a new product is a wrong comparison).
         /// </summary>
         public async Task<IReadOnlyList<ScrapedProduct>> SearchAsync(string keyword, int limit, FetchOptions options = null, CancellationToken cancellationToken = default)
         {
@@ -83,8 +83,8 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         }
 
         /// <summary>
-        /// Giá nhiều sản phẩm trong vài request: tra mã sản phẩm (mỗi link một lần, sau đó nơi gọi lưu lại) rồi lấy giá theo lô 50 mã.
-        /// Link tra không ra / lô lỗi lẻ tẻ → bỏ qua (nơi gọi đọc JSON-LD). Lấy giá lỗi toàn bộ → ném.
+        /// Prices of many products in a few requests: look up product IDs (once per link, then the caller stores them) and fetch prices in batches of 50.
+        /// Links that cannot be resolved / occasional failed batches → skipped (the caller reads the JSON-LD). A complete price failure → throws.
         /// </summary>
         public async Task<IReadOnlyDictionary<string, BatchPriceResult>> GetCurrentPricesAsync(IReadOnlyList<BatchPriceRequest> items, CancellationToken cancellationToken = default)
         {
@@ -129,7 +129,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                 }
             }
 
-            // Mọi lô đều lỗi = API hỏng → để nơi gọi biết mà chuyển hẳn sang cào lẻ
+            // Every batch failed = the API is broken → let the caller switch to single fetches
             if (batches > 0 && failedBatches == batches && firstError != null) throw firstError;
             return results;
         }
@@ -142,12 +142,12 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogDebug(ex, "Không tra được mã sản phẩm CellphoneS của {Url}", url);
+                _logger.LogDebug(ex, "Could not resolve the CellphoneS product ID for {Url}", url);
                 return null;
             }
         }
 
-        /// <summary>Sản phẩm từ API → ScrapedProduct. Giá 0 = không bán (hết hàng) → Price null như JSON-LD.</summary>
+        /// <summary>API product → ScrapedProduct. Price 0 = not for sale (out of stock) → Price null, like JSON-LD.</summary>
         public static ScrapedProduct ToScrapedProduct(CellphoneSApiProduct p)
         {
             string url = CellphoneSApiParser.ProductUrl(p.UrlPath);
@@ -200,8 +200,8 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         }
 
         /// <summary>
-        /// schema.org ItemAvailability, ví dụ "https://schema.org/InStock". PreOrder (đặt trước, chưa có hàng) tính là hết hàng
-        /// – thống nhất với "upcoming" của Tiki. Giá trị lạ → null.
+        /// schema.org ItemAvailability, e.g. "https://schema.org/InStock". PreOrder (not yet available) counts as out of stock
+        /// – consistent with Tiki's "upcoming". Unknown values → null.
         /// </summary>
         public static bool? ParseAvailability(string availability)
         {
@@ -216,7 +216,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         }
 
         /// <summary>
-        /// Giá trong JSON-LD có thể là chuỗi hoặc số. Giá 0 = sàn không bán (ngừng kinh doanh) → coi như không có giá.
+        /// JSON-LD prices may be strings or numbers. Price 0 = not for sale (discontinued) → treated as no price.
         /// </summary>
         private static decimal? ParsePrice(JsonElement offer)
         {
@@ -229,14 +229,14 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             return value > 0 ? value : null;
         }
 
-        /// <summary>Ảnh gallery từ HTML; trang không có gallery (đổi giao diện) → ảnh trong JSON-LD.</summary>
+        /// <summary>Gallery images from the HTML; no gallery on the page (layout change) → JSON-LD images.</summary>
         public static List<string> GalleryImages(JsonElement product)
         {
             var gallery = ProductGallery.NormalizeImages(ProductGallery.StringArray(product, GalleryField));
             return gallery.Count > 0 ? gallery : ProductGallery.NormalizeImages(ProductGallery.JsonLdImages(product));
         }
 
-        // "image" có thể là chuỗi, mảng chuỗi, hoặc ImageObject { url }
+        // "image" may be a string, a string array or an ImageObject { url }
         private static string GetImage(JsonElement product)
         {
             if (!product.TryGetProperty("image", out var image)) return null;

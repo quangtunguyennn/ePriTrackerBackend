@@ -1,31 +1,31 @@
 namespace ePriTrackerBackend.Scraping.Abstractions
 {
     /// <summary>
-    /// STRATEGY theo sàn TMĐT. Mỗi sàn (Tiki, Shopee, ...) là một class cài đặt interface này;
-    /// thêm sàn mới chỉ cần thêm class + một dòng đăng ký DI, không sửa service nào (OCP).
+    /// Per-platform STRATEGY. Each platform (Tiki, CellphoneS, ...) is one class implementing this interface;
+    /// adding a platform only needs a new class plus one DI registration, no service changes (OCP).
     /// </summary>
     public interface IPlatformScraper
     {
-        /// <summary>Tên sàn, ví dụ "Tiki".</summary>
+        /// <summary>Platform name, e.g. "Tiki".</summary>
         string Platform { get; }
 
-        /// <summary>Link này có thuộc sàn của strategy không (dựa trên host).</summary>
+        /// <summary>Whether this link belongs to the strategy's platform (based on the host).</summary>
         bool CanHandle(string productUrl);
 
         /// <summary>
-        /// Chuẩn hoá link sản phẩm về một dạng duy nhất để chống trùng trong DB.
-        /// Trả false nếu link không chứa được ID sản phẩm.
+        /// Normalizes a product link to a single canonical form so the database has no duplicates.
+        /// Returns false when the link does not contain a product ID.
         /// </summary>
         bool TryNormalizeProductUrl(string productUrl, out string normalizedUrl);
 
-        /// <summary>Lấy thông tin sản phẩm (tên, giá, ảnh...) từ link.</summary>
-        /// <exception cref="ArgumentException">Link không chứa ID sản phẩm.</exception>
+        /// <summary>Gets product information (name, price, images, ...) from the link.</summary>
+        /// <exception cref="ArgumentException">The link does not contain a product ID.</exception>
         Task<ScrapedProduct> GetProductAsync(string productUrl, CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Sàn cho phép tìm kiếm theo từ khoá (dùng cho gợi ý sản phẩm rẻ hơn). Tách riêng (ISP) vì có sàn
-    /// cấm trang tìm kiếm trong robots.txt (vd: CellphoneS) – sàn đó chỉ cài <see cref="IPlatformScraper"/>.
+    /// Platform that allows keyword search (used for cheaper product suggestions). Kept separate (ISP) because some
+    /// platforms disallow their search page in robots.txt – those only implement <see cref="IPlatformScraper"/>.
     /// </summary>
     public interface ISearchablePlatformScraper : IPlatformScraper
     {
@@ -33,55 +33,55 @@ namespace ePriTrackerBackend.Scraping.Abstractions
     }
 
     /// <summary>
-    /// Sàn lấy được giá NHIỀU sản phẩm trong ít request (job giá). Tách riêng (ISP): sàn không có thì job cào lẻ từng sản phẩm.
+    /// Platform that returns prices of MANY products in few requests (price job). Separate (ISP): without it the job fetches products one by one.
     /// </summary>
     public interface IBatchPriceScraper : IPlatformScraper
     {
         /// <summary>
-        /// Giá hiện tại theo link (đã chuẩn hoá). Sản phẩm nào thiếu trong kết quả → nơi gọi tự cào lẻ bằng <see cref="IPlatformScraper.GetProductAsync"/>.
-        /// Không ném lỗi vì từng sản phẩm; lỗi toàn bộ (mạng / API đổi) thì ném để nơi gọi chuyển sang cào lẻ.
+        /// Current prices keyed by normalized link. Products missing from the result are fetched individually by the caller via <see cref="IPlatformScraper.GetProductAsync"/>.
+        /// Does not throw for individual products; throws on a complete failure (network / API change) so the caller falls back to single fetches.
         /// </summary>
         Task<IReadOnlyDictionary<string, BatchPriceResult>> GetCurrentPricesAsync(IReadOnlyList<BatchPriceRequest> items, CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Sàn có trang sự kiện khuyến mãi. Tách riêng khỏi <see cref="IPlatformScraper"/> (ISP):
-    /// không phải sàn nào cũng cần/được hỗ trợ tính năng sự kiện.
+    /// Platform with promotional event pages. Separate from <see cref="IPlatformScraper"/> (ISP):
+    /// not every platform needs or supports events.
     /// </summary>
     public interface IEventScraper
     {
-        /// <summary>Tên sàn – sự kiện do Admin duyệt/đăng thuộc sàn này.</summary>
+        /// <summary>Platform name – events reviewed and published by the Admin belong to this platform.</summary>
         string Platform { get; }
 
-        /// <summary>Danh sách sự kiện đang chạy. Ném lỗi kèm nội dung sàn trả về nếu không lấy được sự kiện nào.</summary>
+        /// <summary>Currently running events. Throws with the platform's response when no event can be read.</summary>
         Task<IReadOnlyList<ScrapedEvent>> GetCurrentEventsAsync(CancellationToken cancellationToken = default);
 
-        /// <summary>Sản phẩm đang bày bán trong trang sự kiện. Lỗi thì trả danh sách rỗng.</summary>
+        /// <summary>Products on sale in the event page. Returns an empty list on error.</summary>
         Task<IReadOnlyList<ScrapedProduct>> GetEventProductsAsync(string eventUrl, CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Sàn có sự kiện TỰ ĐĂNG (không qua Admin): mỗi lần đọc trả ĐỦ các sự kiện đang chạy, kèm sản phẩm.
+    /// Platform whose events are AUTO-PUBLISHED (no Admin review): every read returns ALL running events with their products.
     /// </summary>
     public interface IAutoEventSource
     {
         string Platform { get; }
 
         /// <summary>
-        /// Sự kiện đang chạy trên sàn. Ném lỗi khi không đọc được trang – nơi gọi KHÔNG được coi đó là "hết sự kiện".
+        /// Events currently running on the platform. Throws when the page cannot be read – callers must NOT treat that as "no events".
         /// </summary>
         Task<IReadOnlyList<ScrapedEvent>> GetLiveEventsAsync(CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Chọn đúng <see cref="IPlatformScraper"/> theo link sản phẩm.
+    /// Picks the right <see cref="IPlatformScraper"/> for a product link.
     /// </summary>
     public interface IPlatformScraperResolver
     {
-        /// <returns>false nếu chưa có sàn nào hỗ trợ link này.</returns>
+        /// <returns>false when no platform supports this link yet.</returns>
         bool TryResolve(string productUrl, out IPlatformScraper scraper);
 
-        /// <summary>Các sàn hỗ trợ tìm kiếm – nơi tìm sản phẩm gợi ý.</summary>
+        /// <summary>Platforms that support search – used to find suggested products.</summary>
         IReadOnlyList<ISearchablePlatformScraper> SearchablePlatforms { get; }
     }
 }

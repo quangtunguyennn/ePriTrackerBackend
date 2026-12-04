@@ -3,8 +3,8 @@ using ePriTrackerBackend.Services.Suggestions;
 namespace ePriTrackerBackend.Tests.Suggestions
 {
     /// <summary>
-    /// Thuật toán gợi ý sau khi gộp (giai đoạn 2). Expected của keyword/similarity/bỏ dấu GIỮ NGUYÊN từ
-    /// characterization test của bản job (SuggestionCrawlService, chụp ngày 17/10/2026) – chứng minh tách class không đổi hành vi.
+    /// Suggestion algorithm after merging (phase 2). Expected keyword/similarity/diacritic results are KEPT from
+    /// the characterization tests of the job version (SuggestionCrawlService, captured 17/10/2026) – proving the class split did not change behaviour.
     /// </summary>
     public class SuggestionMatcherTests
     {
@@ -22,7 +22,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
         [InlineData("", "")]
         [InlineData(null, "")]
         [InlineData("---", "")]
-        // Bug 6b (đã sửa): trước đây trả "" vì phần trước dấu "-" chỉ có từ quảng cáo → giờ dùng cả tên
+        // Bug 6b (fixed): previously returned "" because the part before "-" was only marketing words → now the whole name is used
         [InlineData("Freeship - Bàn phím cơ AKKO 3068B Plus Chính Hãng", "bàn phím cơ akko 3068b")]
         [InlineData("Chính hãng - Nồi chiên không dầu Philips", "nồi chiên không dầu philips")]
         public void ExtractSearchKeyword(string? productName, string expected)
@@ -43,15 +43,15 @@ namespace ePriTrackerBackend.Tests.Suggestions
         [InlineData("Máy lọc không khí Xiaomi 4 Lite", "Đế tản nhiệt laptop", false)]
         [InlineData("", "abc", false)]
         [InlineData("abc", null, false)]
-        // Bug 6c (đã sửa): so khớp ≥ 50% số từ của từ khoá thay vì chỉ từ đầu tiên
-        [InlineData("Điện thoại Apple iPhone 15 Pro Max 256GB - Chính hãng VN/A", "Apple iPhone 15 Pro Max 512GB", true)]  // trước: bỏ sót
-        [InlineData("Sách - Đắc Nhân Tâm (Tái bản)", "Đắc Nhân Tâm - bìa cứng", true)]                                         // trước: bỏ sót
-        [InlineData("Nồi chiên không dầu Philips HD9200/90 4.1L", "Nồi cơm điện Philips HD3132", false)]                       // trước: nhận nhầm
-        [InlineData("Ổ cứng SSD Samsung 970", "Ổ cắm điện Điện Quang", false)]                                                // trước: nhận nhầm
-        [InlineData("Laptop ASUS Vivobook 15 X1504ZA i5 1235U/8GB/512GB", "Laptop Dell Inspiron 15 3520", false)]              // đánh đổi đã duyệt: khác hãng bị loại
+        // Bug 6c (fixed): match ≥ 50% of the keyword's words instead of only the first word
+        [InlineData("Điện thoại Apple iPhone 15 Pro Max 256GB - Chính hãng VN/A", "Apple iPhone 15 Pro Max 512GB", true)]  // before: missed
+        [InlineData("Sách - Đắc Nhân Tâm (Tái bản)", "Đắc Nhân Tâm - bìa cứng", true)]                                         // before: missed
+        [InlineData("Nồi chiên không dầu Philips HD9200/90 4.1L", "Nồi cơm điện Philips HD3132", false)]                       // before: wrongly matched
+        [InlineData("Ổ cứng SSD Samsung 970", "Ổ cắm điện Điện Quang", false)]                                                // before: wrongly matched
+        [InlineData("Laptop ASUS Vivobook 15 X1504ZA i5 1235U/8GB/512GB", "Laptop Dell Inspiron 15 3520", false)]              // approved trade-off: different brands are dropped
         [InlineData("Laptop ASUS Vivobook 15 X1504ZA i5 1235U/8GB/512GB", "Laptop ASUS Vivobook 14 X1404ZA", true)]
         [InlineData("TV", "Smart TV Samsung 43 inch", true)]
-        // Bug 6a (đã sửa): "de tan nhiet" trong blacklist trước đây còn dấu nên không bao giờ khớp
+        // Bug 6a (fixed): "de tan nhiet" in the blacklist used to have diacritics so it never matched
         [InlineData("Laptop ASUS Vivobook 15 X1504ZA", "Đế tản nhiệt Laptop ASUS Vivobook 15", false)]
         public void IsSimilarProduct(string? originalName, string? candidateName, bool expected)
         {
@@ -60,12 +60,12 @@ namespace ePriTrackerBackend.Tests.Suggestions
 
         [Theory]
         [InlineData(500, 1000, true)]    // 50%
-        [InlineData(1000, 1000, true)]   // bằng giá gốc
-        [InlineData(400, 1000, true)]    // đúng ngưỡng 40% (bản job dùng >=)
-        [InlineData(399, 1000, false)]   // dưới ngưỡng
-        [InlineData(1001, 1000, false)]  // đắt hơn
-        [InlineData(0, 1000, false)]     // không có giá
-        [InlineData(0, 0, true)]         // chưa biết giá gốc → không lọc
+        [InlineData(1000, 1000, true)]   // equal to the original price
+        [InlineData(400, 1000, true)]    // exactly the 40% threshold (the job version uses >=)
+        [InlineData(399, 1000, false)]   // below the threshold
+        [InlineData(1001, 1000, false)]  // more expensive
+        [InlineData(0, 1000, false)]     // no price
+        [InlineData(0, 0, true)]         // original price unknown → no filter
         [InlineData(999999, 0, true)]
         public void IsPriceAcceptable(decimal candidatePrice, decimal referencePrice, bool expected)
         {
@@ -73,8 +73,8 @@ namespace ePriTrackerBackend.Tests.Suggestions
         }
 
         [Theory]
-        [InlineData(1000, 800d, 1000)]  // ưu tiên giá khởi điểm
-        [InlineData(0, 800d, 800)]      // chưa có giá khởi điểm → giá mới nhất
+        [InlineData(1000, 800d, 1000)]  // prefer the initial price
+        [InlineData(0, 800d, 800)]      // no initial price → latest price
         [InlineData(0, null, 0)]
         public void GetReferencePrice(decimal initialPrice, double? latestPrice, decimal expected)
         {
@@ -95,7 +95,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
         [Fact]
         public void DecomposedUnicodeName_GivesSameKeywordAsComposed()
         {
-            // Tên lấy từ Tiki lưu "ộ" dạng tách dấu (ô + U+0323) → trước đây ra "chuô t logitech mx master"
+            // Names from Tiki store "ộ" in decomposed form (ô + U+0323) → previously gave "chuô t logitech mx master"
             const string composed = "Chuột Logitech MX Master 3S không dây Bluetooth/Wireless - Hàng Chính Hãng";
             string decomposed = composed.Normalize(System.Text.NormalizationForm.FormD);
             Assert.NotEqual(composed, decomposed);

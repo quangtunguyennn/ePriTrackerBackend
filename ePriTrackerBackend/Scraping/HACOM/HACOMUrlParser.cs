@@ -3,11 +3,11 @@
 namespace ePriTrackerBackend.Scraping.Hacom
 {
     /// <summary>
-    /// Quy tắc link HACOM:
-    /// - Trang sản phẩm có dạng https://hacom.vn/{slug} – đúng MỘT đoạn đường dẫn (không có .html).
-    ///   Trang danh mục nhiều đoạn bị loại ngay ở đây.
-    /// - Mã sản phẩm = slug.
-    /// - Query, "#...", dấu "/" cuối, chữ hoa, http://, www. đều trỏ về cùng trang → chuẩn hoá về một dạng.
+    /// HACOM link rules:
+    /// - Product pages look like https://hacom.vn/{slug} – exactly ONE path segment (no .html).
+    ///   Multi-segment category pages are rejected right here.
+    /// - Product ID = slug.
+    /// - Query, "#...", trailing "/", upper case, http://, www. all point to the same page → normalised to one form.
     /// </summary>
     public static class HacomUrlParser
     {
@@ -22,7 +22,7 @@ namespace ePriTrackerBackend.Scraping.Hacom
                 || uri.Host.Equals("www.hacom.vn", StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>Lấy slug (viết thường) từ link dạng /{slug}.</summary>
+        /// <summary>Gets the slug (lower case) from a /{slug} link.</summary>
         public static bool TryGetSlug(string url, out string slug)
         {
             slug = null;
@@ -31,7 +31,7 @@ namespace ePriTrackerBackend.Scraping.Hacom
             string path = uri.AbsolutePath.Trim('/');
             if (path.Contains('/') || string.IsNullOrWhiteSpace(path)) return false;
 
-            // Cắt bỏ dấu phẩy, dấu chấm hoặc các ký tự phân tách dư thừa ở cuối URL
+            // Trim trailing commas, dots or other leftover separators from the URL
             string candidate = path.TrimEnd(',', '.', ';').ToLowerInvariant();
             if (!SlugRegex.IsMatch(candidate)) return false;
 
@@ -39,7 +39,7 @@ namespace ePriTrackerBackend.Scraping.Hacom
             return true;
         }
 
-        /// <summary>Dạng link chuẩn lưu trong DB: https://hacom.vn/{slug}</summary>
+        /// <summary>Canonical link stored in the DB: https://hacom.vn/{slug}</summary>
         public static string NormalizeProductUrl(string slug) => $"{BaseUrl}/{slug}";
 
         private static bool TryParseAbsolute(string url, out Uri uri)
@@ -47,10 +47,10 @@ namespace ePriTrackerBackend.Scraping.Hacom
             uri = null;
             if (string.IsNullOrWhiteSpace(url)) return false;
 
-            // Tách lấy phần link đầu tiên, bỏ qua tiêu đề hoặc các đoạn text thừa phía sau
+            // Take the first link part, ignoring a title or extra text after it
             string candidate = url.Trim().Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries)[0];
 
-            if (!candidate.Contains("://")) candidate = "https://" + candidate; // người dùng dán "hacom.vn/..." không có scheme
+            if (!candidate.Contains("://")) candidate = "https://" + candidate; // users paste "hacom.vn/..." without a scheme
 
             return Uri.TryCreate(candidate, UriKind.Absolute, out uri)
                 && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);

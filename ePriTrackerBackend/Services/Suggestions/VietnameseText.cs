@@ -6,7 +6,7 @@ namespace ePriTrackerBackend.Services.Suggestions
     public static class VietnameseText
     {
         /// <summary>
-        /// Bỏ dấu tiếng Việt: "Điện thoại" → "Dien thoai". Giữ nguyên hoa/thường. Null/rỗng trả lại nguyên giá trị.
+        /// Removes Vietnamese diacritics: "Điện thoại" → "Dien thoai". Keeps upper/lower case. Null/empty is returned unchanged.
         /// </summary>
         public static string RemoveDiacritics(string text)
         {

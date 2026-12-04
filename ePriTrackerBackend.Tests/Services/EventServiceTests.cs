@@ -17,7 +17,7 @@ namespace ePriTrackerBackend.Tests.Services
         private readonly FakeAutoEventSync _autoSync;
         private readonly EventService _service;
 
-        /// <summary>Giả lập job đồng bộ sự kiện tự đăng: ghi nhận lần gọi, có thể "đồng bộ" bằng cách điền cache.</summary>
+        /// <summary>Fake auto-event sync job: records calls, can "sync" by filling the cache.</summary>
         private sealed class FakeAutoEventSync : IAutoEventSyncService
         {
             private readonly IMemoryCache _cache;
@@ -60,7 +60,7 @@ namespace ePriTrackerBackend.Tests.Services
 
             Assert.Equal(3, preview.Count);
             var matched = preview[0];
-            Assert.Equal(publishedInDb.EventId, matched.EventId);  // khớp theo tiêu đề (bỏ hoa/thường, khoảng trắng)
+            Assert.Equal(publishedInDb.EventId, matched.EventId);  // matched by title (case and whitespace ignored)
             Assert.True(matched.IsPublished);
             Assert.False(matched.IsExpired);
 
@@ -79,7 +79,7 @@ namespace ePriTrackerBackend.Tests.Services
             var evt = new Event { Title = "Sale", EventLink = "https://tiki.vn/k/sale", ImageUrl = "x", TikiEventId = 5 };
 
             Assert.Equal(PublishEventResult.Created, await _service.PublishAsync(evt));
-            await _service.TogglePublishAsync(evt.EventId); // gỡ bài
+            await _service.TogglePublishAsync(evt.EventId); // unpublish
             Assert.Equal(PublishEventResult.Republished, await _service.PublishAsync(new Event { Title = "Sale", EventLink = "khac", ImageUrl = "x" }));
 
             var stored = Assert.Single(_db.Fresh().Event);
@@ -107,7 +107,7 @@ namespace ePriTrackerBackend.Tests.Services
             var events = await _service.GetPublishedAsync();
 
             Assert.Equal(new[] { newer.EventId, older.EventId }, events.Select(e => e.EventId));
-            Assert.Equal(3, _db.Fresh().Event.Count()); // sự kiện 15 ngày đã bị xoá cứng
+            Assert.Equal(3, _db.Fresh().Event.Count()); // the 15-day-old event was hard-deleted
         }
 
         [Fact]
@@ -122,7 +122,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.Equal(LiveProductsStatus.Ok, first.Status);
             Assert.Equal("Sữa", Assert.Single(first.Products).ProductName);
             Assert.Same(first.Products, second.Products);
-            Assert.Equal(1, _scraper.ProductCalls); // lần 2 lấy từ cache
+            Assert.Equal(1, _scraper.ProductCalls); // 2nd call served from the cache
         }
 
         [Fact]
@@ -132,13 +132,13 @@ namespace ePriTrackerBackend.Tests.Services
 
             Assert.Equal(LiveProductsStatus.EventNotFound, (await _service.GetLiveProductsAsync(Guid.NewGuid())).Status);
             Assert.Equal(LiveProductsStatus.NoProducts, (await _service.GetLiveProductsAsync(evt.EventId)).Status);
-            Assert.False(_cache.TryGetValue(EventService.LiveProductsCacheKey(evt.EventId), out _)); // danh sách rỗng không được cache
+            Assert.False(_cache.TryGetValue(EventService.LiveProductsCacheKey(evt.EventId), out _)); // an empty list is not cached
         }
 
         [Fact]
         public async Task LiveProducts_EmptyResult_RememberedTenMinutes_NoRescrape()
         {
-            // Trang coupon / chưa mở bán: lần sau trả "không có sản phẩm" ngay, không cào lại mỗi lần mở
+            // Coupon page / sale not open yet: next time "no products" is returned right away, no re-scrape on every visit
             var evt = _db.AddEvent("TikiVIP", "https://tiki.vn/khuyen-mai/tikivip");
 
             Assert.Equal(LiveProductsStatus.NoProducts, (await _service.GetLiveProductsAsync(evt.EventId)).Status);
@@ -163,12 +163,12 @@ namespace ePriTrackerBackend.Tests.Services
             var first = await impatient.GetLiveProductsAsync(evt.EventId);
             Assert.Equal(LiveProductsStatus.StillLoading, first.Status);
 
-            gate.SetResult(); // trang cào xong trong nền
+            gate.SetResult(); // the page finishes scraping in the background
             await WaitUntilAsync(() => _cache.TryGetValue(EventService.LiveProductsCacheKey(evt.EventId), out _));
 
             var second = await impatient.GetLiveProductsAsync(evt.EventId);
             Assert.Equal(LiveProductsStatus.Ok, second.Status);
-            Assert.Equal(1, _scraper.ProductCalls); // lượt cào nền được dùng lại, không cào thêm
+            Assert.Equal(1, _scraper.ProductCalls); // the background scrape is reused, no extra scrape
         }
 
         [Fact]
@@ -190,7 +190,7 @@ namespace ePriTrackerBackend.Tests.Services
         [Fact]
         public async Task Guest_CacheMiss_StillLoading_NeverScrapesOrSyncs()
         {
-            // Khách chưa đăng nhập: ai cũng gọi được → không được kích hoạt cào sàn, chờ job nạp cache
+            // Anonymous visitors: anyone can call it → must not trigger scraping, wait for the job to fill the cache
             var tiki = _db.AddEvent("Sale", "https://tiki.vn/khuyen-mai/sale");
             var cps = _db.AddEvent("Flash sale", "https://cellphones.com.vn/#flash", platform: "CellphoneS", endsAt: DateTimeOffset.UtcNow.AddHours(1));
             _scraper.ProductsByEventUrl["https://tiki.vn/khuyen-mai/sale"] = new() { new ScrapedProduct { ExternalId = "1", Price = 1000 } };
@@ -209,22 +209,22 @@ namespace ePriTrackerBackend.Tests.Services
             var cached = _db.AddEvent("Co hang", "https://tiki.vn/khuyen-mai/co");
             var empty = _db.AddEvent("Rong", "https://tiki.vn/khuyen-mai/rong");
             _scraper.ProductsByEventUrl["https://tiki.vn/khuyen-mai/co"] = new() { new ScrapedProduct { ExternalId = "1", Name = "Sữa", Price = 1000 } };
-            await _service.GetLiveProductsAsync(cached.EventId); // người đã đăng nhập mở trước → vào cache
-            await _service.GetLiveProductsAsync(empty.EventId);  // cào ra rỗng → nhớ 10 phút
+            await _service.GetLiveProductsAsync(cached.EventId); // a signed-in user opens it first → cached
+            await _service.GetLiveProductsAsync(empty.EventId);  // scraped empty → remembered for 10 minutes
 
             var guestCached = await _service.GetLiveProductsAsync(cached.EventId, allowScrape: false);
             Assert.Equal(LiveProductsStatus.Ok, guestCached.Status);
             Assert.Equal("Sữa", Assert.Single(guestCached.Products).ProductName);
             Assert.Equal(LiveProductsStatus.NoProducts, (await _service.GetLiveProductsAsync(empty.EventId, allowScrape: false)).Status);
-            Assert.Equal(2, _scraper.ProductCalls); // khách không cào thêm
+            Assert.Equal(2, _scraper.ProductCalls); // the visitor triggers no extra scrape
         }
 
         [Fact]
         public async Task RefreshCache_ProductsAppearLater_ClearsEmptyMark()
         {
-            // Sự kiện chưa mở bán (vd "link sản phẩm có vào ngày 11.11") → job 30 phút cào lại; khi có sản phẩm thì hiện ngay
+            // Event not on sale yet (e.g. "product links available on 11.11") → the 30-minute job scrapes again; products show up as soon as they exist
             var evt = _db.AddEvent("11.11", "https://tiki.vn/khuyen-mai/1111");
-            await _service.GetLiveProductsAsync(evt.EventId); // rỗng → đánh dấu
+            await _service.GetLiveProductsAsync(evt.EventId); // empty → flagged
 
             _scraper.ProductsByEventUrl["https://tiki.vn/khuyen-mai/1111"] = new() { new ScrapedProduct { ExternalId = "9", Price = 11000 } };
             await _service.RefreshAllLiveProductsCacheAsync();
@@ -258,7 +258,7 @@ namespace ePriTrackerBackend.Tests.Services
             var request = new Event { Title = "Sale", EventLink = "https://tiki.vn/khuyen-mai/sale?x=1", ImageUrl = "x" };
 
             Assert.Equal(PublishEventResult.Republished, await _service.PublishAsync(request));
-            Assert.Equal(existing.EventId, request.EventId); // controller dùng ID này để kiểm tra số sản phẩm
+            Assert.Equal(existing.EventId, request.EventId); // the controller uses this ID to check the product count
         }
 
         private static async Task WaitUntilAsync(Func<bool> condition)
@@ -291,10 +291,10 @@ namespace ePriTrackerBackend.Tests.Services
             var cps = _db.AddEvent("Flash sale", "https://cellphones.com.vn/#flash", platform: "CellphoneS", endsAt: DateTimeOffset.UtcNow.AddHours(1));
             var tiki = _db.AddEvent("Tiki sale", "https://tiki.vn/k/sale");
 
-            var preview = await _service.GetPreviewAsync();          // Tiki không trả sự kiện nào
+            var preview = await _service.GetPreviewAsync();          // Tiki returns no events
             var adminList = await _service.GetAllForAdminAsync();
 
-            Assert.Equal(tiki.EventId, Assert.Single(preview).EventId); // CellphoneS không bị coi là "hết hạn trên Tiki"
+            Assert.Equal(tiki.EventId, Assert.Single(preview).EventId); // CellphoneS is not treated as "expired on Tiki"
             Assert.Equal(tiki.EventId, Assert.Single(adminList).EventId);
             Assert.Null(await _service.TogglePublishAsync(cps.EventId));
             Assert.False(await _service.DeleteAsync(cps.EventId));
@@ -314,14 +314,14 @@ namespace ePriTrackerBackend.Tests.Services
         {
             var running = _db.AddEvent("Dang chay", "https://cellphones.com.vn/#a", platform: "CellphoneS", endsAt: DateTimeOffset.UtcNow.AddMinutes(30));
             _db.AddEvent("Het gio", "https://cellphones.com.vn/#b", platform: "CellphoneS", endsAt: DateTimeOffset.UtcNow.AddMinutes(-1));
-            // Sự kiện tự đăng tạo từ lâu nhưng vẫn được gia hạn → không bị luật "14 ngày" của Admin xoá
+            // An auto-published event created long ago but still extended → not deleted by the Admin "14 days" rule
             var longRunning = _db.AddEvent("Deal soc", "https://cellphones.com.vn/#c", platform: "CellphoneS",
                 createdAt: DateTime.UtcNow.AddDays(-20), endsAt: DateTimeOffset.UtcNow.AddHours(5));
 
             var events = await _service.GetPublishedAsync();
 
             Assert.Equal(new[] { running.EventId, longRunning.EventId }, events.Select(e => e.EventId));
-            Assert.Equal(3, _db.Fresh().Event.Count()); // hết hạn chỉ bị ẩn – job đồng bộ mới xoá
+            Assert.Equal(3, _db.Fresh().Event.Count()); // expired events are only hidden – the sync job deletes them
         }
 
         [Fact]

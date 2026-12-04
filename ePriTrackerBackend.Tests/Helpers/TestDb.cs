@@ -6,8 +6,8 @@ using Microsoft.EntityFrameworkCore;
 namespace ePriTrackerBackend.Tests.Helpers
 {
     /// <summary>
-    /// DB SQLite trong RAM cho từng test: repository chạy thật (query, transaction, ExecuteDelete)
-    /// mà không đụng tới LocalDB. Mở kết nối suốt vòng đời test để DB không bị xoá.
+    /// In-memory SQLite DB per test: repositories run for real (queries, transactions, ExecuteDelete)
+    /// without touching LocalDB. The connection stays open for the whole test so the DB is not dropped.
     /// </summary>
     internal sealed class TestDb : IDisposable
     {
@@ -24,10 +24,10 @@ namespace ePriTrackerBackend.Tests.Helpers
             Context.Database.EnsureCreated();
         }
 
-        /// <summary>Context mà service dùng.</summary>
+        /// <summary>Context used by the service.</summary>
         public ePriTrackerContext Context { get; }
 
-        /// <summary>Context mới để kiểm tra dữ liệu đã thật sự được lưu xuống DB.</summary>
+        /// <summary>A new context to check that data was really saved to the DB.</summary>
         public ePriTrackerContext Fresh() => new ePriTrackerContext(_options);
 
         public User AddUser(string email, string password = "x", params string[] roles)
@@ -76,8 +76,8 @@ namespace ePriTrackerBackend.Tests.Helpers
         }
 
         /// <summary>
-        /// Theo dõi như service thật: giá ban đầu = giá hiện tại (chưa có giá → null); tăng số người theo dõi,
-        /// người đầu tiên → sản phẩm đến hạn cào ngay (job theo Tier).
+        /// Tracks like the real service: initial price = current price (no price → null); increments the tracker count,
+        /// the first tracker → the product is due for crawling right away (tier job).
         /// </summary>
         public void Track(User user, Product product, decimal? targetPrice = null)
         {

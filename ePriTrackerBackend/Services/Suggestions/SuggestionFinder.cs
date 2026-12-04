@@ -7,27 +7,27 @@ using Microsoft.Extensions.Logging;
 namespace ePriTrackerBackend.Services.Suggestions
 {
     /// <summary>
-    /// Tìm sản phẩm thay thế rẻ hơn cho một sản phẩm đang theo dõi.
+    /// Finds cheaper alternatives for a tracked product.
     /// </summary>
     public interface ISuggestionFinder
     {
         /// <summary>
-        /// Tìm trên MỌI sàn hỗ trợ tìm kiếm (không chỉ sàn của sản phẩm gốc), lọc bằng <see cref="ISuggestionMatcher"/>,
-        /// bỏ chính sản phẩm gốc, sắp theo giá tăng dần. Sàn của sản phẩm gốc chưa được hỗ trợ hoặc không tạo được từ khoá → danh sách rỗng.
+        /// Searches EVERY platform that supports search (not only the original product's platform), filters with <see cref="ISuggestionMatcher"/>,
+        /// removes the original product itself, sorts by ascending price. Original platform unsupported or no keyword could be built → empty list.
         /// </summary>
-        /// <exception cref="Exception">Tất cả sàn đều lỗi mạng/bị chặn – để tầng gọi tự quyết retry hay bỏ qua.</exception>
+        /// <exception cref="Exception">Every platform failed with a network error/block – the caller decides whether to retry or skip.</exception>
         Task<List<SuggestionProduct>> FindAsync(Product product, FetchOptions options = null, CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Dùng chung cho lazy-load (SuggestionService) và job Hangfire (SuggestionCrawlService).
+    /// Shared by lazy loading (SuggestionService) and refreshes.
     /// </summary>
     public class SuggestionFinder : ISuggestionFinder
     {
         private const int SearchLimitPerPlatform = 10;
         private const int MaxSuggestions = 20;
 
-        // Mỗi sàn có tối đa chừng này thời gian; sàn chậm bị bỏ (ghi log) thay vì kéo cả trang gợi ý chờ theo
+        // Each platform gets at most this much time; slow platforms are dropped (logged) instead of making the whole suggestion page wait
         private static readonly TimeSpan PerPlatformTimeout = TimeSpan.FromSeconds(35);
 
         private readonly IPlatformScraperResolver _scrapers;
@@ -52,15 +52,15 @@ namespace ePriTrackerBackend.Services.Suggestions
             if (string.IsNullOrWhiteSpace(keyword))
                 return new List<SuggestionProduct>();
 
-            // Giá ban đầu nay lưu theo từng người (bảng Item); gợi ý dùng chung cho mọi người theo dõi → so với giá hiện tại.
-            // Chưa có giá (hết hàng) → 0 = không lọc theo giá.
+            // The initial price is now stored per user (Item table); suggestions are shared by all trackers → compare with the current price.
+            // No price yet (out of stock) → 0 = no price filter.
             decimal referencePrice = _matcher.GetReferencePrice(0m, product.LatestPrice);
             sourceScraper.TryNormalizeProductUrl(product.ProductLink, out var originalLink);
 
             var candidates = await SearchAllPlatformsAsync(keyword, options, cancellationToken);
             var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7));
 
-            // Tách từng bước lọc (cùng điều kiện như trước) để ghi log: mất ứng viên ở bước nào, của sàn nào
+            // Each filter step is separated (same conditions as before) for logging: which step drops candidates, from which platform
             var notOriginal = candidates.Where(c => !IsSameProduct(c.Url, originalLink)).ToList();
 
             var similar = notOriginal
@@ -73,7 +73,7 @@ namespace ePriTrackerBackend.Services.Suggestions
                 .ToList();
 
             _logger.LogInformation(
-                "Gợi ý cho '{Keyword}' (giá gốc {Reference:N0}): ứng viên [{All}] → khác sản phẩm gốc [{NotOriginal}] → cùng loại [{Similar}] → đạt giá [{Accepted}]",
+                "Suggestions for '{Keyword}' (reference price {Reference:N0}): candidates [{All}] → not the original [{NotOriginal}] → same kind [{Similar}] → price OK [{Accepted}]",
                 keyword, referencePrice,
                 ByPlatform(candidates.Select(c => c.Url)),
                 ByPlatform(notOriginal.Select(c => c.Url)),
@@ -97,25 +97,25 @@ namespace ePriTrackerBackend.Services.Suggestions
         }
 
         /// <summary>
-        /// Tìm song song trên mọi sàn hỗ trợ tìm kiếm. Một sàn lỗi hoặc quá <see cref="PerPlatformTimeout"/> thì bỏ qua sàn đó (ghi log);
-        /// TẤT CẢ đều lỗi thì ném lỗi của sàn đầu tiên – để job Hangfire vẫn retry như trước.
+        /// Searches every platform that supports search in parallel. A platform that fails or exceeds <see cref="PerPlatformTimeout"/> is skipped (logged);
+        /// if ALL fail, the first platform's error is thrown – so callers can still retry as before.
         /// </summary>
         private async Task<List<ScrapedProduct>> SearchAllPlatformsAsync(string keyword, FetchOptions options, CancellationToken cancellationToken)
         {
             var platforms = _scrapers.SearchablePlatforms;
-            _logger.LogInformation("Tìm gợi ý '{Keyword}' trên: {Platforms}", keyword, string.Join(", ", platforms.Select(p => p.Platform)));
+            _logger.LogInformation("Searching suggestions for '{Keyword}' on: {Platforms}", keyword, string.Join(", ", platforms.Select(p => p.Platform)));
 
             var tasks = platforms
                 .Select(p => SearchOnePlatformAsync(p, keyword, options, cancellationToken))
                 .ToList();
 
             try { await Task.WhenAll(tasks); }
-            catch { /* xử lý theo từng sàn bên dưới */ }
+            catch { /* handled per platform below */ }
 
             for (int i = 0; i < tasks.Count; i++)
             {
                 if (tasks[i].IsFaulted)
-                    _logger.LogWarning(tasks[i].Exception?.InnerException, "Tìm gợi ý trên {Platform} thất bại", platforms[i].Platform);
+                    _logger.LogWarning(tasks[i].Exception?.InnerException, "Suggestion search on {Platform} failed", platforms[i].Platform);
             }
 
             var succeeded = tasks.Where(t => t.Status == TaskStatus.RanToCompletion).ToList();
@@ -125,7 +125,7 @@ namespace ePriTrackerBackend.Services.Suggestions
             return succeeded.SelectMany(t => t.Result).ToList();
         }
 
-        // Một sàn: giới hạn thời gian, ghi thời gian chạy. Lỗi ném đồng bộ cũng thành Task lỗi nên không làm hỏng các sàn khác.
+        // One platform: time limit and duration logging. Synchronous throws also become a faulted Task, so other platforms are not affected.
         private async Task<IReadOnlyList<ScrapedProduct>> SearchOnePlatformAsync(ISearchablePlatformScraper platform, string keyword, FetchOptions options, CancellationToken cancellationToken)
         {
             var sw = Stopwatch.StartNew();
@@ -135,7 +135,7 @@ namespace ePriTrackerBackend.Services.Suggestions
             try
             {
                 var result = await platform.SearchAsync(keyword, SearchLimitPerPlatform, options, timeoutCts.Token);
-                _logger.LogInformation("{Platform} trả {Count} ứng viên cho '{Keyword}' sau {Ms}ms", platform.Platform, result.Count, keyword, sw.ElapsedMilliseconds);
+                _logger.LogInformation("{Platform} returned {Count} candidates for '{Keyword}' in {Ms}ms", platform.Platform, result.Count, keyword, sw.ElapsedMilliseconds);
                 _metrics.Record(new ScrapeRecord
                 {
                     Platform = platform.Platform, Operation = ScrapeOperations.Search, Success = true, Duration = sw.Elapsed, Target = keyword
@@ -163,7 +163,7 @@ namespace ePriTrackerBackend.Services.Suggestions
             });
         }
 
-        // "Tiki=10, HACOM=3" – đếm theo sàn suy ra từ link
+        // "Tiki=10, HACOM=3" – counts per platform derived from the links
         private string ByPlatform(IEnumerable<string> urls)
         {
             var parts = urls

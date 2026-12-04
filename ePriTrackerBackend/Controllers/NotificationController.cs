@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace ePriTrackerBackend.Controllers
 {
-    /// <summary>Chuông thông báo: mỗi người chỉ thấy và sửa được thông báo của mình.</summary>
+    /// <summary>Notification bell: each user can only see and change their own notifications.</summary>
     [ApiController]
     [Route("api/notifications")]
     [Authorize]
@@ -54,7 +54,7 @@ namespace ePriTrackerBackend.Controllers
             return NoContent();
         }
 
-        // JWT có claim NameIdentifier = UserId (JwtTokenService)
+        // The JWT has the NameIdentifier claim = UserId (JwtTokenService)
         private bool TryGetUserId(out Guid userId)
             => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out userId);
     }

@@ -24,21 +24,21 @@ namespace ePriTrackerBackend.Models.Entities
         public decimal? TargetPrice { get; set; }
 
         // ==========================================
-        // CÁC TRƯỜNG CHỐNG SPAM THÔNG BÁO
+        // NOTIFICATION ANTI-SPAM FIELDS
         // ==========================================
 
         /// <summary>
-        /// Mức giá gần nhất đã bắn thông báo cho user này.
+        /// Latest price that triggered a notification for this user.
         /// </summary>
         public decimal? LastNotifiedPrice { get; set; }
 
         /// <summary>
-        /// Thời điểm gần nhất đã bắn thông báo.
+        /// Latest time a notification was sent.
         /// </summary>
         public DateTimeOffset? LastNotifiedAt { get; set; }
 
         /// <summary>
-        /// Đã gửi thông báo khi đạt TargetPrice chưa.
+        /// Whether the TargetPrice notification has been sent.
         /// </summary>
         public bool IsTargetNotified { get; set; } = false;
     }

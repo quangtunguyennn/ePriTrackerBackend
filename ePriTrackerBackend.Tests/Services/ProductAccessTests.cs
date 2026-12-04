@@ -26,7 +26,7 @@ using Microsoft.Extensions.Options;
 namespace ePriTrackerBackend.Tests.Services
 {
     /// <summary>
-    /// Bug 4 (đã sửa): user chỉ được xem chi tiết / gợi ý / ép cào gợi ý cho sản phẩm mình theo dõi; Admin xem được tất cả.
+    /// Bug 4 (fixed): users can only view details / suggestions / force suggestion refreshes for products they track; Admins can view everything.
     /// </summary>
     public class ProductAccessTests : IDisposable
     {
@@ -48,7 +48,7 @@ namespace ePriTrackerBackend.Tests.Services
             }
         }
 
-        /// <summary>Không gọi YouTube thật trong test.</summary>
+        /// <summary>No real YouTube calls in tests.</summary>
         private sealed class NoVideos : IYouTubeService
         {
             public Task<List<YouTubeVideoDto>> GetReviewVideosAsync(string productName, int maxResults = 3)
@@ -183,7 +183,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.IsType<NotFoundObjectResult>((await controller.GetById(_product.ProductId)).Result);
             Assert.IsType<NotFoundObjectResult>(await controller.GetAllBetterProducts(_product.ProductId));
             Assert.IsType<NotFoundObjectResult>(await controller.RefreshSuggestions(_product.ProductId));
-            Assert.Equal(0, _finder.Calls); // không bị lợi dụng để ép server cào Tiki
+            Assert.Equal(0, _finder.Calls); // cannot be abused to make the server scrape Tiki
         }
 
         [Fact]

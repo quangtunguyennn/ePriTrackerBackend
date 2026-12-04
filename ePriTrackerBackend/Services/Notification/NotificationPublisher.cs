@@ -1,15 +1,15 @@
 namespace ePriTrackerBackend.Services.Notification
 {
     /// <summary>
-    /// Báo cho trình duyệt của người dùng biết "thông báo của bạn vừa thay đổi" (có mới / vừa đọc) – trình duyệt tự gọi API tải lại.
-    /// Chỉ gửi tín hiệu, không gửi nội dung: nội dung luôn lấy qua API có kiểm tra quyền.
+    /// Tells the user's browser "your notifications just changed" (new / just read) – the browser calls the API to reload them.
+    /// Only a signal is sent, never the content: the content is always read through the API with permission checks.
     /// </summary>
     public interface INotificationPublisher
     {
         Task NotifyChangedAsync(IReadOnlyCollection<Guid> userIds);
     }
 
-    /// <summary>Không đẩy gì – cho test / nơi không cần realtime.</summary>
+    /// <summary>Pushes nothing – for tests / places that do not need realtime.</summary>
     public sealed class NullNotificationPublisher : INotificationPublisher
     {
         public static readonly NullNotificationPublisher Instance = new();

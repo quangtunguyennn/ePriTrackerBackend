@@ -6,7 +6,7 @@ namespace ePriTrackerBackend.Repositories
 {
     public interface IUserRepository
     {
-        /// <param name="asTracking">true khi cần sửa user rồi lưu (ví dụ hash lại mật khẩu).</param>
+        /// <param name="asTracking">true when the user will be modified and saved (e.g. re-hashing the password).</param>
         Task<User> FindByEmailAsync(string email, bool asTracking = false);
         Task<User> FindByIdAsync(Guid userId, bool asTracking = false);
         Task<User> FindByGoogleSubjectAsync(string subject);
@@ -43,7 +43,7 @@ namespace ePriTrackerBackend.Repositories
 
         public Task<List<string>> GetRoleNamesAsync(Guid userId)
         {
-            // Lấy danh sách Role của user từ bảng trung gian UserRole
+            // Get the user's roles from the UserRole join table
             return _context.UserRole
                 .Where(ur => ur.UserId == userId)
                 .Join(_context.Role,

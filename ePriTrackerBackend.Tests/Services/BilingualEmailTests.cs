@@ -2,7 +2,7 @@ using ePriTrackerBackend.Services.Notification;
 
 namespace ePriTrackerBackend.Tests.Services
 {
-    /// <summary>Email gửi từ job nền không biết ngôn ngữ người dùng chọn → luôn có cả tiếng Anh và tiếng Việt.</summary>
+    /// <summary>Emails sent from background jobs do not know the user's chosen language → always contain both English and Vietnamese.</summary>
     public class BilingualEmailTests
     {
         [Fact]
@@ -13,8 +13,8 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.Equal("[ePriTracker] Giá mục tiêu đã đạt: iPhone 17 | Price target reached", subject);
             Assert.Contains("Sản phẩm bạn đang theo dõi vừa đạt mức giá mục tiêu đã thiết lập.", html);
             Assert.Contains("A product you are tracking has reached the price target you set.", html);
-            Assert.Contains("1,500,000 ₫", html); // phần tiếng Anh
-            Assert.Contains("1.500.000 ₫", html); // phần tiếng Việt
+            Assert.Contains("1,500,000 ₫", html); // English part
+            Assert.Contains("1.500.000 ₫", html); // Vietnamese part
             Assert.Contains("Xem sản phẩm", html);
             Assert.Contains("View product", html);
             AssertVietnameseAppearsFirst(html);

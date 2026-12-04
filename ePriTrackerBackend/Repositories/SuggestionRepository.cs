@@ -6,14 +6,14 @@ namespace ePriTrackerBackend.Repositories
 {
     public interface ISuggestionRepository
     {
-        /// <param name="asTracking">true khi sẽ xoá các bản ghi này.</param>
+        /// <param name="asTracking">true when these records will be deleted.</param>
         Task<List<SuggestionProduct>> GetByProductIdAsync(Guid productId, bool asTracking = false);
         void AddRange(IEnumerable<SuggestionProduct> suggestions);
         void RemoveRange(IEnumerable<SuggestionProduct> suggestions);
 
         /// <summary>
-        /// Xoá toàn bộ gợi ý cũ của các sản phẩm rồi ghi gợi ý mới, trong MỘT transaction riêng
-        /// (tự lưu, không chờ IUnitOfWork). Lỗi thì rollback và ném lại.
+        /// Deletes all old suggestions of the products and writes the new ones in ONE dedicated transaction
+        /// (saves by itself, does not wait for IUnitOfWork). On error it rolls back and rethrows.
         /// </summary>
         Task ReplaceForProductsAsync(IReadOnlyCollection<Guid> productIds, IReadOnlyCollection<SuggestionProduct> newSuggestions, CancellationToken cancellationToken = default);
     }
@@ -39,12 +39,12 @@ namespace ePriTrackerBackend.Repositories
 
         public async Task ReplaceForProductsAsync(IReadOnlyCollection<Guid> productIds, IReadOnlyCollection<SuggestionProduct> newSuggestions, CancellationToken cancellationToken = default)
         {
-            // Transaction cục bộ cho lô này (Giải phóng Lock nhanh)
+            // Local transaction for this batch (releases locks quickly)
             using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
 
             try
             {
-                // Xóa hàng loạt trực tiếp dưới DB bằng EF Core 7+ ExecuteDeleteAsync
+                // Bulk delete directly in the DB with EF Core 7+ ExecuteDeleteAsync
                 await _context.SuggestionProduct
                     .Where(s => productIds.Contains(s.ProductId))
                     .ExecuteDeleteAsync(cancellationToken);

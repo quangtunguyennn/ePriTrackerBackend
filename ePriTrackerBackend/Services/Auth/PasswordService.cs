@@ -7,7 +7,7 @@ namespace ePriTrackerBackend.Services.Auth
     {
         Failed,
         Success,
-        /// <summary>Đúng mật khẩu nhưng đang lưu dạng cũ (plain text / thuật toán cũ) → nên hash lại và lưu.</summary>
+        /// <summary>Correct password but stored in an old format (plain text / old algorithm) → should be re-hashed and saved.</summary>
         SuccessRehashNeeded
     }
 
@@ -18,8 +18,8 @@ namespace ePriTrackerBackend.Services.Auth
     }
 
     /// <summary>
-    /// Hash mật khẩu bằng PasswordHasher của ASP.NET Core Identity (PBKDF2).
-    /// Vẫn chấp nhận tài khoản cũ lưu plain text để migrate dần khi người dùng đăng nhập.
+    /// Hashes passwords with ASP.NET Core Identity's PasswordHasher (PBKDF2).
+    /// Still accepts old plain-text accounts so they migrate gradually when users sign in.
     /// </summary>
     public class PasswordService : IPasswordService
     {
@@ -37,7 +37,7 @@ namespace ePriTrackerBackend.Services.Auth
                 if (result == PasswordVerificationResult.Success) return PasswordCheckResult.Success;
                 if (result == PasswordVerificationResult.SuccessRehashNeeded) return PasswordCheckResult.SuccessRehashNeeded;
             }
-            catch (FormatException) { /* Không phải chuỗi hash (Base64) → mật khẩu cũ dạng plain text */ }
+            catch (FormatException) { /* not a (Base64) hash → old plain-text password */ }
 
             return user.Password == password ? PasswordCheckResult.SuccessRehashNeeded : PasswordCheckResult.Failed;
         }

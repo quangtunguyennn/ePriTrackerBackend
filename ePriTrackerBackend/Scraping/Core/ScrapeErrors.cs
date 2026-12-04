@@ -2,13 +2,13 @@ using System.Net;
 
 namespace ePriTrackerBackend.Scraping.Core
 {
-    /// <summary>Phân loại lỗi khi lấy dữ liệu từ sàn.</summary>
+    /// <summary>Classifies errors from platform fetches.</summary>
     public static class ScrapeErrors
     {
         /// <summary>
-        /// Sàn báo trang/sản phẩm không tồn tại: 404 hoặc 410 (tìm cả trong lỗi bên trong).
-        /// Khảo sát 17/11/2026: Tiki (API), CellphoneS, HACOM, GearVN đều trả 404 thật cho sản phẩm đã gỡ, không chuyển hướng.
-        /// Lỗi mạng, timeout, 403/429 (bị chặn) KHÔNG phải "không tồn tại".
+        /// The platform says the page/product does not exist: 404 or 410 (inner exceptions included).
+        /// Checked 17/11/2026: Tiki (API), CellphoneS, HACOM and GearVN all return a real 404 for removed products, no redirect.
+        /// Network errors, timeouts and 403/429 (blocked) do NOT mean "not found".
         /// </summary>
         public static bool IsNotFound(Exception exception)
         {
@@ -21,8 +21,8 @@ namespace ePriTrackerBackend.Scraping.Core
         }
 
         /// <summary>
-        /// Sàn từ chối request: 403 (Forbidden – tường lửa / chống bot) hoặc 429 (Too Many Requests). Sản phẩm vẫn còn,
-        /// chỉ là đang bị chặn → không tính là "không tồn tại"; job giá tạm dừng cào sàn đó (xem <see cref="PlatformBlockTracker"/>).
+        /// The platform refused the request: 403 (Forbidden – firewall / anti-bot) or 429 (Too Many Requests). The product still exists,
+        /// we are just blocked → not "not found"; the price job pauses that platform (see <see cref="PlatformBlockTracker"/>).
         /// </summary>
         public static bool IsBlocked(Exception exception)
         {

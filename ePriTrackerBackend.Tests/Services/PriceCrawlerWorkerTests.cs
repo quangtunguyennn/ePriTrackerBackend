@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace ePriTrackerBackend.Tests.Services
 {
     /// <summary>
-    /// Job cào giá theo Tier: giữ đủ quy tắc của job cũ (PriceCrawlerService) + chọn sản phẩm đến hạn và hẹn lần cào sau.
+    /// Tier-based price job: keeps every rule of the old job (PriceCrawlerService) + picks due products and schedules the next crawl.
     /// </summary>
     public class PriceCrawlerWorkerTests : IDisposable
     {
@@ -20,7 +20,7 @@ namespace ePriTrackerBackend.Tests.Services
 
         public void Dispose() => _db.Dispose();
 
-        /// <summary>Ghi lại lời gọi thay vì tạo thông báo / gửi email.</summary>
+        /// <summary>Records calls instead of creating notifications / sending emails.</summary>
         private sealed class RecordingNotifications : INotificationService
         {
             public List<(Guid ProductId, decimal Price)> Calls { get; } = new();
@@ -48,8 +48,8 @@ namespace ePriTrackerBackend.Tests.Services
         private PriceCrawlerWorker Job() => Job(_scraper);
 
         /// <summary>
-        /// Một sản phẩm đang được theo dõi (link sàn giả "fake.vn"), mặc định đã có gallery (ImageUrls = []) như mọi sản phẩm
-        /// sau khi bổ sung; test về sản phẩm cũ đặt ImageUrls = null.
+        /// A tracked product (fake platform link "fake.vn"), with a gallery by default (ImageUrls = []) like every product
+        /// after the feature was added; tests about older products set ImageUrls = null.
         /// </summary>
         private Product Tracked(string id, decimal price, bool inStock = true)
         {
@@ -67,7 +67,7 @@ namespace ePriTrackerBackend.Tests.Services
             return product;
         }
 
-        /// <summary>Sản phẩm đã có ảnh gallery → job lấy giá theo lô như bình thường.</summary>
+        /// <summary>Product with gallery images → the job uses batch prices as usual.</summary>
         private Product WithGallery(Product p)
         {
             p.ImageUrls = new List<string> { "https://cdn/a.jpg" };
@@ -83,9 +83,9 @@ namespace ePriTrackerBackend.Tests.Services
             var user = _db.AddUser("u@test.vn");
             var changed = _db.AddProduct(FakePlatformScraper.Normalized("1"), price: 1000);
             var same = _db.AddProduct(FakePlatformScraper.Normalized("2"), price: 500);
-            var failing = _db.AddProduct(FakePlatformScraper.Normalized("3"), price: 300);   // scraper không có → lỗi
-            var otherPlatform = _db.AddProduct("https://other.vn/x-p4.html", price: 100);    // sàn chưa hỗ trợ
-            var untracked = _db.AddProduct(FakePlatformScraper.Normalized("5"), price: 50);  // không ai theo dõi
+            var failing = _db.AddProduct(FakePlatformScraper.Normalized("3"), price: 300);   // not in the scraper → error
+            var otherPlatform = _db.AddProduct("https://other.vn/x-p4.html", price: 100);    // unsupported platform
+            var untracked = _db.AddProduct(FakePlatformScraper.Normalized("5"), price: 50);  // nobody tracks it
             foreach (var p in new[] { changed, same, failing, otherPlatform }) _db.Track(user, p);
 
             _scraper.Products[FakePlatformScraper.Normalized("1")] = new ScrapedProduct { Price = 900 };
@@ -96,11 +96,11 @@ namespace ePriTrackerBackend.Tests.Services
 
             using var fresh = _db.Fresh();
             Assert.Equal(900m, fresh.Product.Single(p => p.ProductId == changed.ProductId).LatestPrice);
-            Assert.Equal(1000m, fresh.Item.Single(i => i.ProductId == changed.ProductId).InitialPrice); // job không đổi giá ban đầu
+            Assert.Equal(1000m, fresh.Item.Single(i => i.ProductId == changed.ProductId).InitialPrice); // the job does not change the initial price
             Assert.Equal(50m, fresh.Product.Single(p => p.ProductId == untracked.ProductId).LatestPrice);
-            Assert.All(fresh.Product, p => Assert.True(p.IsInStock)); // lỗi mạng / sàn lạ không bị coi là hết hàng
+            Assert.All(fresh.Product, p => Assert.True(p.IsInStock)); // network errors / unknown platforms are not treated as out of stock
 
-            // Lần cào thành công được ghi dù giá không đổi; cào lỗi thì không
+            // A successful scrape is recorded even if the price did not change; failed scrapes are not
             Assert.NotNull(fresh.Product.Single(p => p.ProductId == same.ProductId).LastCheckedAt);
             Assert.NotNull(fresh.Product.Single(p => p.ProductId == changed.ProductId).LastCheckedAt);
             Assert.Null(fresh.Product.Single(p => p.ProductId == failing.ProductId).LastCheckedAt);
@@ -112,8 +112,8 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Theory]
-        [InlineData(false, 16390000)] // sàn báo hết hàng nhưng vẫn hiện giá
-        [InlineData(null, null)]      // sàn không có giá (CellphoneS trả 0 → null)
+        [InlineData(false, 16390000)] // platform says out of stock but still shows a price
+        [InlineData(null, null)]      // platform has no price (CellphoneS returns 0 → null)
         [InlineData(false, null)]
         public async Task OutOfStock_KeepsLatestPrice_FlagsProduct_NoHistory(bool? available, int? price)
         {
@@ -126,9 +126,9 @@ namespace ePriTrackerBackend.Tests.Services
             var stored = Reload(product);
             Assert.False(stored.IsInStock);
             Assert.True(stored.OutOfStockSince >= before);
-            Assert.Equal(20000000m, stored.LatestPrice); // giữ giá gần nhất
+            Assert.Equal(20000000m, stored.LatestPrice); // keep the latest price
             Assert.Empty(_db.Fresh().PriceHistory);
-            Assert.Single(_db.Fresh().Item);             // không tự bỏ theo dõi
+            Assert.Single(_db.Fresh().Item);             // not untracked automatically
         }
 
         [Fact]
@@ -202,7 +202,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.Equal("<p>Mô tả cũ</p>", Reload(product).Description);
         }
 
-        /// <summary>Sàn giả có lấy giá theo lô; sản phẩm lẻ vẫn qua <see cref="FakePlatformScraper"/>.</summary>
+        /// <summary>Fake platform with batch prices; single products still go through <see cref="FakePlatformScraper"/>.</summary>
         private sealed class FakeBatchScraper : IBatchPriceScraper
         {
             private readonly FakePlatformScraper _inner;
@@ -246,9 +246,9 @@ namespace ePriTrackerBackend.Tests.Services
 
             var first = Reload(inBatch);
             Assert.Equal(900m, first.LatestPrice);
-            Assert.Equal("131954", first.PlatformProductId); // lần sau khỏi tra mã
+            Assert.Equal("131954", first.PlatformProductId); // no lookup needed next time
             Assert.Equal(450m, Reload(notInBatch).LatestPrice);
-            Assert.Equal(new[] { FakePlatformScraper.Normalized("2") }, _scraper.RequestedUrls); // chỉ sản phẩm thiếu mới cào lẻ
+            Assert.Equal(new[] { FakePlatformScraper.Normalized("2") }, _scraper.RequestedUrls); // only missing products are scraped one by one
             Assert.Equal(2, _db.Fresh().PriceHistory.Count());
         }
 
@@ -270,7 +270,7 @@ namespace ePriTrackerBackend.Tests.Services
         public async Task ProductWithoutGallery_SkipsBatchOnce_GetsImagesAndHighlights()
         {
             var old = Tracked("1", 1000);
-            old.ImageUrls = null; // thêm trước khi có tính năng gallery
+            old.ImageUrls = null; // added before the gallery feature
             _db.Context.SaveChanges();
             var batch = new FakeBatchScraper(_scraper);
             batch.Prices[FakePlatformScraper.Normalized("1")] = new BatchPriceResult { Product = new ScrapedProduct { Price = 900 } };
@@ -284,7 +284,7 @@ namespace ePriTrackerBackend.Tests.Services
             await Job(batch).ProcessPendingProductsAsync();
 
             var saved = Reload(old);
-            Assert.Empty(batch.Requests);                                  // không đi theo lô
+            Assert.Empty(batch.Requests);                                  // not via batch
             Assert.Equal(new[] { FakePlatformScraper.Normalized("1") }, _scraper.RequestedUrls);
             Assert.Equal(new[] { "https://cdn/1.jpg", "https://cdn/2.jpg" }, saved.ImageUrls);
             Assert.Equal(new[] { "Pin 8000 mAh" }, saved.Highlights);
@@ -307,7 +307,7 @@ namespace ePriTrackerBackend.Tests.Services
         {
             var product = new Product { ImageUrls = new List<string> { "https://cdn/a.jpg" }, Highlights = new List<string> { "Cũ" } };
 
-            PriceCrawlerWorker.ApplyGallery(product, new ScrapedProduct { Price = 1 }); // kết quả lô: không có ảnh
+            PriceCrawlerWorker.ApplyGallery(product, new ScrapedProduct { Price = 1 }); // batch result: no images
 
             Assert.Equal(new[] { "https://cdn/a.jpg" }, product.ImageUrls);
             Assert.Equal(new[] { "Cũ" }, product.Highlights);
@@ -369,7 +369,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.True(stored.IsInStock);
         }
 
-        // ===== Lịch cào theo Tier =====
+        // ===== Tier schedule =====
 
         [Fact]
         public async Task OnlyDueProducts_AreCrawled()
@@ -390,11 +390,11 @@ namespace ePriTrackerBackend.Tests.Services
         public async Task NotYetDue_ButNoGallery_CrawledNow_AfterDueProducts()
         {
             var old = Tracked("1", 1000);
-            old.ImageUrls = null;                                  // sản phẩm cũ chưa có gallery
-            old.NextCrawlAt = DateTimeOffset.UtcNow.AddHours(5);   // chưa tới lịch giá
-            var due = Tracked("2", 1000);                          // tới lịch thật
+            old.ImageUrls = null;                                  // older product without a gallery
+            old.NextCrawlAt = DateTimeOffset.UtcNow.AddHours(5);   // price not due yet
+            var due = Tracked("2", 1000);                          // really due
             var notYet = Tracked("3", 1000);
-            notYet.NextCrawlAt = DateTimeOffset.UtcNow.AddHours(1); // đã có gallery, chưa tới lịch → không cào
+            notYet.NextCrawlAt = DateTimeOffset.UtcNow.AddHours(1); // has a gallery, not due → not crawled
             _db.Context.SaveChanges();
             foreach (var id in new[] { "1", "2", "3" })
                 _scraper.Products[FakePlatformScraper.Normalized(id)] = new ScrapedProduct { Price = 1000, ImageUrls = new[] { "https://cdn/x.jpg" } };
@@ -411,7 +411,7 @@ namespace ePriTrackerBackend.Tests.Services
         {
             var user = _db.AddUser("u@test.vn");
             var product = _db.AddProduct(FakePlatformScraper.Normalized("1"), price: 1000);
-            _db.Track(user, product, targetPrice: 980); // cách mục tiêu 2% → Tier 1, 60 phút
+            _db.Track(user, product, targetPrice: 980); // 2% from the target → Tier 1, 60 minutes
             _scraper.Products[FakePlatformScraper.Normalized("1")] = new ScrapedProduct { Price = 1000 };
             var before = DateTimeOffset.UtcNow;
 
@@ -426,7 +426,7 @@ namespace ePriTrackerBackend.Tests.Services
         [Fact]
         public async Task PlatformBlocking_403Repeated_PausesPlatform_RestPostponed_NotCountedAsDelisted()
         {
-            // Sàn chặn mọi trang sản phẩm (403): sau 3 lần liên tiếp → tạm dừng cả sàn, các sản phẩm còn lại không gửi request
+            // Platform blocks every product page (403): after 3 in a row → the whole platform is paused, remaining products send no request
             var products = Enumerable.Range(1, 8).Select(i => Tracked(i.ToString(), 1000)).ToList();
             _scraper.BlockAll = true;
             var blocks = new PlatformBlockTracker();
@@ -434,15 +434,15 @@ namespace ePriTrackerBackend.Tests.Services
 
             await Job(_scraper, blocks).ProcessPendingProductsAsync();
 
-            Assert.Equal(5, _scraper.RequestedUrls.Count); // nhóm đầu 5 request song song; nhóm sau bị bỏ qua
+            Assert.Equal(5, _scraper.RequestedUrls.Count); // the first group sends 5 parallel requests; later groups are skipped
             Assert.True(blocks.IsPaused("Fake", out var until));
             Assert.InRange(until, before.Add(PlatformBlockTracker.FirstPause).AddMinutes(-1), DateTimeOffset.UtcNow.Add(PlatformBlockTracker.FirstPause));
             foreach (var p in products.Select(Reload))
             {
                 Assert.Equal(1000m, p.LatestPrice);
-                Assert.Equal(0, p.NotFoundCount);  // 403 không phải "không còn trên sàn"
+                Assert.Equal(0, p.NotFoundCount);  // 403 is not "gone from the platform"
                 Assert.False(p.IsDelisted);
-                Assert.InRange(p.NextCrawlAt!.Value, until.AddSeconds(-1), until.AddSeconds(1)); // hẹn đúng lúc hết tạm dừng
+                Assert.InRange(p.NextCrawlAt!.Value, until.AddSeconds(-1), until.AddSeconds(1)); // rescheduled exactly when the pause ends
             }
         }
 
@@ -479,7 +479,7 @@ namespace ePriTrackerBackend.Tests.Services
         [Fact]
         public async Task FailedFetch_RetriedAfter30Minutes_KeepsPriceAndTier()
         {
-            var product = Tracked("1", 1000); // scraper không có link này → lỗi
+            var product = Tracked("1", 1000); // the scraper does not have this link → error
             int tierBefore = Reload(product).CurrentTier;
             var before = DateTimeOffset.UtcNow;
 
@@ -505,14 +505,14 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Theory]
-        [InlineData(1000, 1000, 1, 0, 30)]      // đã chạm mục tiêu
-        [InlineData(1000, 960, 1, 1, 60)]       // cách 4%
-        [InlineData(1000, 900, 1, 2, 240)]      // cách 10%
-        [InlineData(1000, 500, 1, 3, 1440)]     // xa mục tiêu
-        [InlineData(1000, 500, 51, 1, 60)]      // xa nhưng rất nhiều người theo dõi
-        [InlineData(1000, null, 1, 2, 120)]     // chưa ai đặt mục tiêu
+        [InlineData(1000, 1000, 1, 0, 30)]      // target reached
+        [InlineData(1000, 960, 1, 1, 60)]       // 4% away
+        [InlineData(1000, 900, 1, 2, 240)]      // 10% away
+        [InlineData(1000, 500, 1, 3, 1440)]     // far from the target
+        [InlineData(1000, 500, 51, 1, 60)]      // far but tracked by many users
+        [InlineData(1000, null, 1, 2, 120)]     // nobody set a target
         [InlineData(1000, null, 11, 2, 60)]
-        [InlineData(1000, 900, 0, 4, 43200)]    // không còn ai theo dõi
+        [InlineData(1000, 900, 0, 4, 43200)]    // nobody tracks it any more
         public void CalculateTier_ByGapToTarget(int price, int? target, int trackers, int expectedTier, int expectedMinutes)
         {
             Assert.Equal((expectedTier, expectedMinutes), PriceCrawlerWorker.CalculateTier(price, target, trackers));
@@ -521,8 +521,8 @@ namespace ePriTrackerBackend.Tests.Services
         [Fact]
         public void HangfireFilters_PreventOverlappingRunsAndRetries()
         {
-            // Job chạy mỗi phút: lượt trước chưa xong thì lượt sau phải chờ, và lỗi không được retry dồn.
-            // Attribute phải nằm trên interface – Hangfire đọc filter từ method của kiểu đã đăng ký (IPriceCrawlerWorker).
+            // The job runs every minute: if the previous run is not done the next one must wait, and errors must not pile up retries.
+            // The attributes must be on the interface – Hangfire reads filters from the registered type's method (IPriceCrawlerWorker).
             var method = typeof(IPriceCrawlerWorker).GetMethod(nameof(IPriceCrawlerWorker.ProcessPendingProductsAsync))!;
             Assert.NotNull(method.GetCustomAttributes(typeof(Hangfire.DisableConcurrentExecutionAttribute), false).SingleOrDefault());
             var retry = (Hangfire.AutomaticRetryAttribute)method.GetCustomAttributes(typeof(Hangfire.AutomaticRetryAttribute), false).Single();

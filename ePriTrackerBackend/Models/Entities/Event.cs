@@ -25,8 +25,8 @@ namespace ePriTrackerBackend.Models.Entities
         public bool IsPublished { get; set; } = false;
 
         /// <summary>
-        /// Chỉ sự kiện sàn tự đăng: Admin bấm "Ẩn" → job đồng bộ vẫn cập nhật nhưng không hiện cho người dùng (IsPublished = false)
-        /// cho tới khi Admin bấm "Hiện". Migration AddIsHiddenByAdminToEvent.
+        /// Auto-published events only: the Admin clicks "Hide" → the sync job keeps updating it but users do not see it (IsPublished = false)
+        /// until the Admin clicks "Show". Migration AddIsHiddenByAdminToEvent.
         /// </summary>
         public bool IsHiddenByAdmin { get; set; }
 
@@ -36,25 +36,25 @@ namespace ePriTrackerBackend.Models.Entities
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
         /// <summary>
-        /// Sàn của sự kiện. Tiki: Admin duyệt/đăng. Sàn tự đăng (CellphoneS): job đồng bộ tự thêm/xoá, không hiện ở trang Admin.
-        /// Migration gán "Tiki" cho các dòng cũ.
+        /// Platform of the event. Tiki: reviewed/published by the Admin. Auto-publishing platforms (CellphoneS...): added/removed by the sync job, not shown on the Admin page.
+        /// The migration set "Tiki" for existing rows.
         /// </summary>
         [Required]
         [MaxLength(50)]
         public string Platform { get; set; } = string.Empty;
 
-        /// <summary>Thời điểm hết hạn (null = không biết, chỉ Tiki). Hết hạn → không còn hiện ở trang người dùng.</summary>
+        /// <summary>Expiry time (null = unknown, Tiki only). Once expired it is no longer shown to users.</summary>
         public DateTimeOffset? EndsAt { get; set; }
 
         /// <summary>
-        /// true: EndsAt là giờ kết thúc thật do sàn công bố (khung flash sale) → FE hiện "Ends at ...".
-        /// false: EndsAt chỉ là hạn tạm do hệ thống gia hạn mỗi lần đồng bộ (vd "Deal sốc mỗi ngày") → không hiện.
+        /// true: EndsAt is the real end time published by the platform (flash sale slot) → the FE shows "Ends at ...".
+        /// false: EndsAt is only a temporary deadline extended on every sync (e.g. "Deal sốc mỗi ngày") → not shown.
         /// </summary>
         public bool EndsAtIsExact { get; set; }
 
         /// <summary>
-        /// Tối đa 4 ảnh sản phẩm để FE ghép lưới 2×2 – cho sự kiện không có banner riêng (CellphoneS).
-        /// Null với sự kiện Tiki (dùng ImageUrl). EF lưu dạng JSON trong một cột.
+        /// Up to 4 product images for the FE to build a 2×2 grid – for events without their own banner (CellphoneS).
+        /// Null for Tiki events (they use ImageUrl). EF stores it as JSON in one column.
         /// </summary>
         public List<string> PreviewImageUrls { get; set; }
 
@@ -62,8 +62,8 @@ namespace ePriTrackerBackend.Models.Entities
         public bool IsExpired { get; set; } = false;
 
         /// <summary>
-        /// Chỉ cho trang Admin: số sản phẩm cào được gần nhất (theo cache) – 0 = trang không có sản phẩm (trang coupon, chưa mở bán...),
-        /// null = chưa cào hoặc cache đã hết hạn.
+        /// Admin page only: latest scraped product count (from the cache) – 0 = the page has no products (coupon page, sale not open yet...),
+        /// null = not scraped yet or the cache expired.
         /// </summary>
         [NotMapped]
         public int? LiveProductCount { get; set; }

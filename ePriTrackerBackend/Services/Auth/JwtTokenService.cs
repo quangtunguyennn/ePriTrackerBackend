@@ -21,7 +21,7 @@ namespace ePriTrackerBackend.Services.Auth
         public JwtTokenService(IConfiguration configuration)
         {
             _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
-            // Khoá lấy từ User Secrets / biến môi trường (không còn trong appsettings.json); thời hạn theo "JwtSettings:DurationInMinutes"
+            // The key comes from User Secrets / environment variables (no longer in appsettings.json); lifetime from "JwtSettings:DurationInMinutes"
             _signingKey = SecretsConfiguration.GetJwtSigningKey(configuration);
             _lifetimeMinutes = SecretsConfiguration.GetTokenLifetimeMinutes(configuration);
         }
@@ -35,7 +35,7 @@ namespace ePriTrackerBackend.Services.Auth
                 new Claim(ActiveUserJwtValidation.CredentialVersionClaim, user.CredentialVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
             };
 
-            // Thêm tất cả các role vào Claims để [Authorize(Roles = "...")] hoạt động chính xác
+            // Add every role to the claims so [Authorize(Roles = "...")] works correctly
             foreach (var role in roles)
             {
                 claims.Add(new Claim(ClaimTypes.Role, role));

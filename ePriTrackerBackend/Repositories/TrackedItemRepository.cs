@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ePriTrackerBackend.Repositories
 {
     /// <summary>
-    /// Bảng Item: quan hệ "user đang theo dõi sản phẩm".
+    /// Item table: the "user tracks product" relation.
     /// </summary>
     public interface ITrackedItemRepository
     {
@@ -14,10 +14,10 @@ namespace ePriTrackerBackend.Repositories
         void Add(Item item);
         void Remove(Item item);
 
-        /// <summary>Danh sách theo dõi của user, kèm sản phẩm, sản phẩm thêm mới nhất trước.</summary>
+        /// <summary>The user's tracking list with products, newest first.</summary>
         Task<List<Item>> GetByUserWithProductsAsync(Guid userId);
 
-        /// <summary>Sản phẩm vừa có giá lần đầu (thêm lúc hết hàng) → điền giá ban đầu cho các lượt theo dõi còn trống.</summary>
+        /// <summary>A product just got its first price (added while out of stock) → fill the initial price of tracking entries that have none.</summary>
         Task<int> FillMissingInitialPriceAsync(Guid productId, decimal price);
     }
 
@@ -50,7 +50,7 @@ namespace ePriTrackerBackend.Repositories
 
         public Task<int> FillMissingInitialPriceAsync(Guid productId, decimal price)
             => _context.Item
-                .Where(i => i.ProductId == productId && i.InitialPrice == null) // không bao giờ lưu giá 0 → chỉ cần xét null
+                .Where(i => i.ProductId == productId && i.InitialPrice == null) // a price of 0 is never stored → checking null is enough
                 .ExecuteUpdateAsync(s => s.SetProperty(i => i.InitialPrice, (decimal?)price));
     }
 }

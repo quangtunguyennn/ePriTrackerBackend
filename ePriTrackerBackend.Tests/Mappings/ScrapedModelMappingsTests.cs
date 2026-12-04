@@ -4,8 +4,8 @@ using ePriTrackerBackend.Scraping.Abstractions;
 namespace ePriTrackerBackend.Tests.Mappings
 {
     /// <summary>
-    /// Giá trị mặc định phải giống code cũ trong ProductRepository.GetLiveProductsFromEventAsync / EventRepository
-    /// vì FE (EventDetail.jsx) đọc trực tiếp các trường này.
+    /// Default values must match the old code in ProductRepository.GetLiveProductsFromEventAsync / EventRepository
+    /// because the FE (EventDetail.jsx) reads these fields directly.
     /// </summary>
     public class ScrapedModelMappingsTests
     {
@@ -33,7 +33,7 @@ namespace ePriTrackerBackend.Tests.Mappings
             var dto = new ScrapedProduct { ExternalId = "6", Price = 50000 }.ToLiveEventProductDto();
 
             Assert.Equal("Unknown product", dto.ProductName);
-            Assert.Equal(50000m, dto.InitialPrice); // không có giá gốc → bằng giá bán
+            Assert.Equal(50000m, dto.InitialPrice); // no original price → equals the selling price
             Assert.Equal("", dto.ImageURL);
             Assert.Equal("", dto.ProductLink);
 

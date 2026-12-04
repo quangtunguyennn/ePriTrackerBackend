@@ -9,8 +9,8 @@ using Xunit.Abstractions;
 namespace ePriTrackerBackend.Tests.Scraping
 {
     /// <summary>
-    /// Chạy THẬT trên gearvn.com (mạng) – kiểm tra JSON-LD trang sản phẩm và HTML trang tìm kiếm còn khớp bộ đọc.
-    /// Mặc định bỏ qua; bật bằng biến môi trường EPRI_LIVE_TESTS=1. In thời gian từng request để đo hiệu suất.
+    /// Runs FOR REAL against gearvn.com (network) – checks the product page JSON-LD and search page HTML still match the parser.
+    /// Skipped by default; enable with the environment variable EPRI_LIVE_TESTS=1. Prints each request's duration to measure performance.
     /// </summary>
     public class GearvnLiveTests
     {
@@ -31,7 +31,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             }
         }
 
-        // Như HybridFetcher nhưng không cần telemetry
+        // Like HybridFetcher but without telemetry
         private sealed class DirectFetcher : IHybridFetcher
         {
             private readonly IFetchStrategy _strategy;
@@ -80,7 +80,7 @@ namespace ePriTrackerBackend.Tests.Scraping
 
             Assert.NotEmpty(events);
             Assert.All(events, e => Assert.True(e.EndsAt > DateTimeOffset.UtcNow));
-            Assert.Contains(events, e => e.Products.Count >= 4); // đủ điều kiện đăng (AutoEventSyncService.MinProducts)
+            Assert.Contains(events, e => e.Products.Count >= 4); // enough to be published (AutoEventSyncService.MinProducts)
         }
 
         [Theory]
@@ -100,7 +100,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.All(results, p =>
             {
                 Assert.True(p.Price >= 1000);
-                Assert.DoesNotContain("Giảm", p.Name);             // tên sạch, không lẫn nhãn khuyến mãi
+                Assert.DoesNotContain("Giảm", p.Name);             // clean name, no promo labels mixed in
                 Assert.StartsWith("https://gearvn.com/products/", p.Url);
             });
         }

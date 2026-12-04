@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ePriTrackerBackend.Tests
 {
-    /// <summary>Khách chưa đăng nhập xem được sự kiện (chỉ đọc cache); theo dõi và các API Admin vẫn cần đăng nhập.</summary>
+    /// <summary>Anonymous visitors can view events (cache only); tracking and Admin APIs still require sign-in.</summary>
     public class EventControllerAccessTests : IDisposable
     {
         private readonly TestDb _db = new();
@@ -38,7 +38,7 @@ namespace ePriTrackerBackend.Tests
             var service = new EventService(new EventRepository(_db.Context), _scraper, new NoopAutoEventSync(), new EfUnitOfWork(_db.Context), _cache, NullLogger<EventService>.Instance);
             var identity = signedIn
                 ? new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()), new Claim(ClaimTypes.Role, "User") }, "Test")
-                : new ClaimsIdentity(); // không có kiểu xác thực = chưa đăng nhập
+                : new ClaimsIdentity(); // no authentication type = not signed in
             return new EventController(service, tracking: null)
             {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) } }

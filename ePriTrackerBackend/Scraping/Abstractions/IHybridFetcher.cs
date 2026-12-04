@@ -3,12 +3,12 @@ using System.Text.Json;
 namespace ePriTrackerBackend.Scraping.Abstractions
 {
     /// <summary>
-    /// Hybrid Scraping: thử lần lượt các <see cref="IFetchStrategy"/> theo thứ tự ưu tiên,
-    /// chiến lược trước thất bại thì chuyển sang chiến lược sau. Ghi telemetry tại một chỗ duy nhất.
+    /// Hybrid scraping: tries each <see cref="IFetchStrategy"/> in priority order and moves to the next one
+    /// when the previous strategy fails. Telemetry is recorded in this single place.
     /// </summary>
     public interface IHybridFetcher
     {
-        /// <exception cref="Exception">Ném lại lỗi của chiến lược cuối cùng khi tất cả đều thất bại.</exception>
+        /// <exception cref="Exception">Rethrows the last strategy's error when every strategy fails.</exception>
         Task<JsonElement> FetchJsonAsync(string path, FetchOptions options = null, CancellationToken cancellationToken = default);
     }
 }

@@ -74,7 +74,7 @@ namespace ePriTrackerBackend.Tests
         [Fact]
         public async Task Email_WithoutPassword_IsSkipped()
         {
-            // Không có mật khẩu → không mở kết nối SMTP (server "smtp.invalid" sẽ lỗi nếu bị gọi), không ném lỗi
+            // No password → no SMTP connection is opened (the "smtp.invalid" server would fail if called), no exception
             var service = new EmailService(Config(("SmtpSettings:Server", "smtp.invalid"), ("SmtpSettings:Port", "587")), NullLogger<EmailService>.Instance);
             await service.SendProductDelistedEmailAsync("u@test.vn", "U", "SP", 1000, "https://x");
         }
@@ -109,11 +109,11 @@ namespace ePriTrackerBackend.Tests
 
                 Assert.True(SecretsConfiguration.EnsureDevelopmentJwtKey(config, new Env(), path));
 
-                byte[] key = SecretsConfiguration.GetJwtSigningKey(config); // dùng được ngay, không ném lỗi
+                byte[] key = SecretsConfiguration.GetJwtSigningKey(config); // usable right away, no exception
                 var saved = JsonDocument.Parse(File.ReadAllText(path)).RootElement;
                 Assert.Equal(System.Text.Encoding.UTF8.GetString(key), saved.GetProperty("JwtSettings:SecretKey").GetString());
                 Assert.Equal("yt", saved.GetProperty("YouTubeApiKey").GetString());
-                Assert.False(saved.GetProperty("JwtSettings").TryGetProperty("SecretKey", out _)); // khoá cũ dạng lồng nhau bị bỏ
+                Assert.False(saved.GetProperty("JwtSettings").TryGetProperty("SecretKey", out _)); // the old nested key is removed
             }
             finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
         }
@@ -147,7 +147,7 @@ namespace ePriTrackerBackend.Tests
         [Fact]
         public void Production_NeverGenerates()
         {
-            // Server phải đặt khoá thật bằng biến môi trường – không tự sinh
+            // Servers must set a real key via environment variables – none is generated
             string path = TempSecretsPath();
             var config = new ConfigurationManager();
 
@@ -175,7 +175,7 @@ namespace ePriTrackerBackend.Tests
         [Fact]
         public void CommittedAppSettings_ContainNoSecrets()
         {
-            // appsettings.json nằm trên GitHub: bí mật chỉ được đặt bằng User Secrets / biến môi trường
+            // appsettings.json is on GitHub: secrets may only be set via User Secrets / environment variables
             string path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "ePriTrackerBackend", "appsettings.json"));
             using var doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
             var root = doc.RootElement;

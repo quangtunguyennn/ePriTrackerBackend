@@ -4,7 +4,7 @@ using ePriTrackerBackend.Tests.Helpers;
 
 namespace ePriTrackerBackend.Tests.Services
 {
-    /// <summary>Thao tác dùng transaction + ExecuteDelete của job gợi ý.</summary>
+    /// <summary>Operations using a transaction + ExecuteDelete from the suggestion job.</summary>
     public class SuggestionRepositoryTests : IDisposable
     {
         private readonly TestDb _db = new();
@@ -25,7 +25,7 @@ namespace ePriTrackerBackend.Tests.Services
             _db.Context.SuggestionProduct.AddRange(Suggestion(a.ProductId, "a-cu"), Suggestion(b.ProductId, "b-cu"), Suggestion(untouched.ProductId, "c-cu"));
             _db.Context.SaveChanges();
 
-            // b không có gợi ý mới → gợi ý cũ của b vẫn bị xoá (giống job cũ)
+            // b has no new suggestions → b's old suggestions are still deleted (like the old job)
             await new SuggestionRepository(_db.Context).ReplaceForProductsAsync(
                 new[] { a.ProductId, b.ProductId },
                 new[] { Suggestion(a.ProductId, "a-moi") });

@@ -3,8 +3,8 @@ using System.Text.Json;
 namespace ePriTrackerBackend.Tests.Scraping
 {
     /// <summary>
-    /// Giới hạn tốc độ theo sàn trong appsettings.json (Scraping:Platforms:{Sàn}:MinIntervalMs) – thiếu là gửi dồn request
-    /// và bị sàn chặn (HACOM từng trả 403 cho mọi trang sản phẩm khi chưa có giới hạn).
+    /// Per-platform rate limits in appsettings.json (Scraping:Platforms:{Platform}:MinIntervalMs) – without them requests are sent in bursts
+    /// and the platform blocks them (HACOM once returned 403 for every product page before there was a limit).
     /// </summary>
     public class PlatformRateLimitConfigTests
     {
@@ -21,7 +21,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         [InlineData("GearVN", 1000)]
         public void ScrapedPlatforms_HaveMinInterval(string platform, int expectedMs)
         {
-            // Tên khoá phải trùng PlatformName của scraper (AddPlatformHttpClient đọc theo tên đó)
+            // Key names must match the scraper's PlatformName (AddPlatformHttpClient reads by that name)
             Assert.Equal(expectedMs, Platforms().GetProperty(platform).GetProperty("MinIntervalMs").GetInt32());
         }
 

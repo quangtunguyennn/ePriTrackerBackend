@@ -7,17 +7,17 @@ using HtmlAgilityPack;
 namespace ePriTrackerBackend.Scraping.CellphoneS
 {
     /// <summary>
-    /// Tách sự kiện từ trang chủ CellphoneS ĐÃ RENDER (dữ liệu nạp bằng JavaScript):
-    /// - "FLASHSALE ..." – chia khung giờ ("20-22h 21/10"), chỉ lấy khung ĐANG diễn ra, hết khung là hết hạn.
-    /// - "DEAL SỐC MỖI NGÀY" – không có giờ kết thúc (nơi gọi tự đặt hạn cuốn chiếu).
-    /// Nhận diện khối theo CHỮ tiêu đề, không theo class CSS (class Tailwind đổi liên tục).
+    /// Extracts events from the RENDERED CellphoneS home page (data is loaded by JavaScript):
+    /// - "FLASHSALE ..." – split into time slots ("20-22h 21/10"); only the slot RUNNING NOW, which expires at the slot end.
+    /// - "DEAL SỐC MỖI NGÀY" (daily deals) – no end time (the caller sets a rolling deadline).
+    /// Blocks are recognised by their TITLE TEXT, not CSS classes (Tailwind classes change all the time).
     /// </summary>
     public static class CellphoneSHomeEventParser
     {
         public const string HomeUrl = "https://cellphones.com.vn/";
         private const string BaseUrl = "https://cellphones.com.vn";
         private const int MinCardsPerBlock = 4;
-        // Khảo sát: danh sách sản phẩm cách tiêu đề 4 (Deal sốc) – 6 (Flash sale) cấp. Leo xa hơn là đã sang vùng bao cả trang.
+        // Observed: the product list is 4 (daily deals) to 6 (flash sale) levels above the title. Climbing further reaches page-wide containers.
         private const int MaxTitleDepth = 8;
 
         private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
@@ -29,8 +29,8 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         private static readonly Regex Whitespace = new(@"\s+", RegexOptions.Compiled);
         private static readonly Regex NonSlug = new(@"[^a-z0-9]+", RegexOptions.Compiled);
 
-        /// <param name="now">Giờ hiện tại – để chọn khung flash sale đang chạy.</param>
-        /// <exception cref="InvalidOperationException">Không thấy khối sự kiện nào → trang tải thiếu hoặc CellphoneS đổi giao diện.</exception>
+        /// <param name="now">Current time – used to pick the running flash sale slot.</param>
+        /// <exception cref="InvalidOperationException">No event block found → the page loaded partially or CellphoneS changed its layout.</exception>
         public static IReadOnlyList<ScrapedEvent> Parse(string html, DateTimeOffset now)
         {
             var document = new HtmlDocument();
@@ -72,9 +72,9 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         }
 
         /// <summary>
-        /// Phần tử lá có chữ khớp tiêu đề → leo lên tổ tiên GẦN NHẤT chứa đủ thẻ sản phẩm.
-        /// Nhiều chỗ khớp (vd menu "Deal sốc đến 50%" cũng khớp) → chọn khối ÍT thẻ nhất: chữ ở menu phải leo tới tận
-        /// vùng bao cả trang mới gặp sản phẩm, còn tiêu đề thật nằm sát danh sách của nó.
+        /// Leaf element whose text matches the title → climb to the NEAREST ancestor that contains enough product cards.
+        /// Several matches (e.g. the menu item "Deal sốc đến 50%" matches too) → pick the block with the FEWEST cards: menu text must climb
+        /// up to page-wide containers before meeting products, while the real title sits right next to its list.
         /// </summary>
         private static (string Title, HtmlNode Box)? FindBlock(HtmlDocument document, Regex title)
         {
@@ -83,7 +83,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             foreach (var leaf in Leaves(document.DocumentNode))
             {
                 string text = Text(leaf);
-                // Chữ nằm trong link là mục menu ("Deal sốc đến 50%"), không phải tiêu đề khối
+                // Text inside a link is a menu item ("Deal sốc đến 50%"), not a block title
                 if (text == null || !title.IsMatch(text) || leaf.Ancestors("a").Any()) continue;
 
                 int depth = 0;
@@ -114,7 +114,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                 int day = int.Parse(m.Groups[3].Value), month = int.Parse(m.Groups[4].Value);
                 if (month is < 1 or > 12 || day < 1 || day > 31 || fromHour > 24 || toHour > 24 || toHour <= fromHour) continue;
 
-                // Nhãn không có năm → chọn năm gần "bây giờ" nhất (khung 31/12 xem lúc 01/01 vẫn đúng)
+                // Labels have no year → pick the year closest to "now" (a 31/12 slot viewed on 01/01 still works)
                 var date = SafeDate(nowVn.Year, month, day);
                 if (date == null) continue;
                 if ((date.Value - nowVn.Date).TotalDays > 180) date = SafeDate(nowVn.Year - 1, month, day);
@@ -145,7 +145,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                 var prices = PriceLeaves(card).ToList();
                 if (prices.Count == 0) continue;
 
-                // Giá bán = giá đầu tiên; giá gốc = thẻ <del> (flash sale) hoặc giá còn lại cao hơn (deal)
+                // Selling price = first price; original price = the <del> tag (flash sale) or the other, higher price (deals)
                 decimal price = prices[0].Value;
                 decimal? original = prices.Where(p => p.Struck).Select(p => (decimal?)p.Value).FirstOrDefault()
                     ?? prices.Skip(1).Select(p => (decimal?)p.Value).FirstOrDefault(v => v > price);
@@ -163,7 +163,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                     OriginalPrice = original,
                     ImageUrl = ProductImage(image),
                     Url = CellphoneSUrlParser.NormalizeProductUrl(slug),
-                    // "Đã bán 1/10 suất" của flash sale → hiện kèm sản phẩm (đổi sang "Sold 1/10")
+                    // Flash sale "Đã bán 1/10 suất" → shown with the product (converted to "Sold 1/10")
                     Description = SoldLabel(Leaves(card).Select(Text).FirstOrDefault(t => t != null && SoldQuota.IsMatch(t)))
                 });
             }
@@ -172,10 +172,10 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         }
 
         /// <summary>
-        /// Ảnh giữ chỗ (ảnh tải lỗi → trang đổi sang "placehoder.png") hoặc ảnh nhúng data: → coi như không có ảnh,
-        /// để không hiện ảnh trống cho người dùng.
+        /// Placeholder images (failed loads are replaced by "placehoder.png") or inline data: images → treated as no image,
+        /// so users do not see empty pictures.
         /// </summary>
-        /// <summary>"Đã bán 3/10 suất" (chữ trên trang CellphoneS) → "Sold 3/10" (giao diện tiếng Anh); null giữ null.</summary>
+        /// <summary>"Đã bán 3/10 suất" (CellphoneS page text) → "Sold 3/10" (English UI); null stays null.</summary>
         private static string SoldLabel(string text)
         {
             var match = text == null ? null : SoldQuota.Match(text);
@@ -191,13 +191,13 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                 : src;
         }
 
-        /// <summary>Thẻ sản phẩm = link tới trang .html có hiện giá.</summary>
+        /// <summary>Product card = link to a .html page that shows a price.</summary>
         private static IEnumerable<HtmlNode> ProductCards(HtmlNode box)
             => box.Descendants("a").Where(a =>
                 a.GetAttributeValue("href", "").Split('?', '#')[0].EndsWith(".html", StringComparison.OrdinalIgnoreCase)
                 && PriceLeaves(a).Any());
 
-        /// <summary>Các con số giá trong thẻ, bỏ "Smember giảm đến 14.000đ" (giá nằm cạnh chữ "giảm").</summary>
+        /// <summary>Price numbers inside a card, skipping "Smember giảm đến 14.000đ" (a price next to the word "giảm" = discount).</summary>
         private static IEnumerable<(decimal Value, bool Struck)> PriceLeaves(HtmlNode card)
         {
             foreach (var leaf in Leaves(card))

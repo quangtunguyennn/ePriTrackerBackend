@@ -4,7 +4,7 @@ using ePriTrackerBackend.Scraping.Abstractions;
 
 namespace ePriTrackerBackend.Services.Admin
 {
-    /// <summary>Tab "Thống kê" của trang Admin: người dùng, sản phẩm, thông báo, top sản phẩm.</summary>
+    /// <summary>"Statistics" tab of the Admin page: users, products, notifications, top products.</summary>
     public interface IAdminStatsService
     {
         Task<AdminStatsDTO> GetStatsAsync(CancellationToken cancellationToken = default);
@@ -42,7 +42,7 @@ namespace ePriTrackerBackend.Services.Admin
             var tracked = products.Where(p => p.ActiveTrackersCount > 0).ToList();
             var platformOf = products.ToDictionary(p => p.ProductId, p => PlatformOf(p.ProductLink));
 
-            // Giờ lưu trong DB: AddedAt / User.CreatedAt là giờ VN dạng DateTime; Notification.CreatedAt là DateTimeOffset
+            // Times stored in the DB: AddedAt / User.CreatedAt are Vietnam time as DateTime; Notification.CreatedAt is DateTimeOffset
             var notificationDaysVn = notificationTimes.Select(t => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, _vietnam).DateTime)).ToList();
 
             var firstDay = todayVn.AddDays(-(AdminStatsDTO.AdminStatsDays - 1));
@@ -84,8 +84,8 @@ namespace ePriTrackerBackend.Services.Admin
         }
 
         /// <summary>
-        /// Giảm sâu nhất trong <see cref="DropWindow"/>: so giá hiện tại với giá lúc đầu cửa sổ (điểm lịch sử gần nhất trước đó;
-        /// sản phẩm mới thêm trong cửa sổ → điểm đầu tiên). Chỉ sản phẩm còn hàng, còn người theo dõi.
+        /// Biggest drops within <see cref="DropWindow"/>: compares the current price with the price at the start of the window (the latest history point before it;
+        /// products added within the window → their first point). Only in-stock products that are still tracked.
         /// </summary>
         private async Task<List<TopProductDTO>> GetTopPriceDropsAsync(List<AdminProductRow> tracked, Dictionary<Guid, string> platformOf,
             DateTimeOffset now, CancellationToken cancellationToken)

@@ -4,22 +4,22 @@ using System.Text.RegularExpressions;
 namespace ePriTrackerBackend.Services.Suggestions
 {
     /// <summary>
-    /// Bản thuật toán gợi ý duy nhất (trước đây trùng ở ProductRepository và SuggestionCrawlService,
-    /// đã thống nhất theo bản của job Hangfire).
+    /// The single suggestion algorithm (previously duplicated in ProductRepository and SuggestionCrawlService,
+    /// unified on the Hangfire job's version).
     /// </summary>
     public class SuggestionMatcher : ISuggestionMatcher
     {
-        private const decimal MinPriceRatioThreshold = 0.4m; // Ứng viên phải ≥ 40% giá gốc (loại hàng nhái/phụ kiện giá rẻ)
+        private const decimal MinPriceRatioThreshold = 0.4m; // Candidates must be ≥ 40% of the original price (drops knock-offs/cheap accessories)
         private const int MaxKeywordWords = 5;
         private const int MinCoreNameLength = 5;
 
         private static readonly char[] SplitChars = { '-', '|', '(', ')', '[', ']', ',', '/', ':' };
 
-        // Regex compiled tối ưu hiệu năng
+        // Compiled regexes for performance
         private static readonly Regex SpecialCharRegex = new(@"[^\p{L}\p{N}\s]", RegexOptions.Compiled);
         private static readonly Regex WhiteSpaceRegex = new(@"\s+", RegexOptions.Compiled);
 
-        // So sánh trên chuỗi đã bỏ dấu → các từ trong danh sách phải viết KHÔNG dấu
+        // Compared on diacritic-free strings → the words in this list must be written WITHOUT diacritics
         private static readonly HashSet<string> AccessoriesBlacklist = new(StringComparer.OrdinalIgnoreCase)
         {
             "op lung", "bao da", "kinh cuong luc", "mieng dan", "dan man hinh",
@@ -27,7 +27,7 @@ namespace ePriTrackerBackend.Services.Suggestions
             "chandock", "fidget", "moc khoa", "de tan nhiet"
         };
 
-        // Tách từ để so khớp: mọi ký tự không phải chữ/số đều là dấu phân cách ("WH-1000XM4" → "wh", "1000xm4")
+        // Word splitting for matching: every non-letter/digit character is a separator ("WH-1000XM4" → "wh", "1000xm4")
         private static readonly Regex TokenSeparatorRegex = new(@"[^\p{L}\p{N}]+", RegexOptions.Compiled);
 
         private static readonly string[] MarketingWords =
@@ -38,7 +38,7 @@ namespace ePriTrackerBackend.Services.Suggestions
             "vn/a", "ll/a", "fullbox", "giá rẻ", "gia re", "hàng cty"
         };
 
-        // Dựng sẵn regex cho từng từ marketing (cùng pattern với code cũ, chỉ khác là không tạo lại mỗi lần gọi)
+        // Pre-built regex per marketing word (same pattern as the old code, just not rebuilt on every call)
         private static readonly Regex[] MarketingWordRegexes = MarketingWords
             .Select(word => new Regex($@"\b{Regex.Escape(word)}\b", RegexOptions.IgnoreCase | RegexOptions.Compiled))
             .ToArray();
@@ -50,11 +50,11 @@ namespace ePriTrackerBackend.Services.Suggestions
             productName = ToComposed(productName);
             var parts = productName.Split(SplitChars, StringSplitOptions.RemoveEmptyEntries);
 
-            // Lấy phần trước dấu phân cách đầu tiên nếu đủ dài, ngược lại dùng cả tên
+            // Take the part before the first separator if it is long enough, otherwise use the whole name
             bool usePrefix = parts.Length > 0 && parts[0].Trim().Length >= MinCoreNameLength;
             string keyword = CleanKeyword(usePrefix ? parts[0] : productName);
 
-            // Phần trước dấu phân cách chỉ toàn từ quảng cáo (vd "Freeship - Bàn phím cơ ...") → dùng cả tên
+            // The part before the separator is only marketing words (e.g. "Freeship - Bàn phím cơ ...") → use the whole name
             if (keyword.Length == 0 && usePrefix) keyword = CleanKeyword(productName);
 
             return keyword;
@@ -85,15 +85,15 @@ namespace ePriTrackerBackend.Services.Suggestions
             var lowerOriginalNoMark = VietnameseText.RemoveDiacritics(originalName.ToLowerInvariant());
             var lowerCandidateNoMark = VietnameseText.RemoveDiacritics(candidateName.ToLowerInvariant());
 
-            // Sản phẩm gốc không phải phụ kiện thì loại các ứng viên là phụ kiện
+            // If the original product is not an accessory, drop candidates that are accessories
             bool originalIsAccessory = AccessoriesBlacklist.Any(x => lowerOriginalNoMark.Contains(x));
             bool candidateIsAccessory = AccessoriesBlacklist.Any(x => lowerCandidateNoMark.Contains(x));
 
             if (!originalIsAccessory && candidateIsAccessory) return false;
 
-            // Ít nhất một nửa số từ trong từ khoá của sản phẩm gốc phải xuất hiện trong tên ứng viên.
-            // (Trước đây chỉ so từ đầu tiên → bỏ sót "Apple iPhone..." so với "Điện thoại Apple iPhone...",
-            //  và nhận nhầm "Nồi cơm điện" là tương tự "Nồi chiên không dầu".)
+            // At least half of the words in the original product's keyword must appear in the candidate name.
+            // (Previously only the first word was compared → missed "Apple iPhone..." vs "Điện thoại Apple iPhone...",
+            //  and wrongly matched "Nồi cơm điện" as similar to "Nồi chiên không dầu".)
             var keywordTokens = Tokenize(VietnameseText.RemoveDiacritics(ExtractSearchKeyword(originalName))).Distinct().ToList();
             if (keywordTokens.Count == 0) return true;
 
@@ -103,8 +103,8 @@ namespace ePriTrackerBackend.Services.Suggestions
             return matched * 2 >= keywordTokens.Count;
         }
 
-        // Một số sàn (vd Tiki) trả tên ở dạng tách dấu (Unicode NFD: "ô" + dấu nặng rời U+0323). Dấu rời không phải \p{L}
-        // nên regex lọc ký tự đặc biệt cắt "chuột" thành "chuô t", từ quảng cáo có dấu cũng không khớp → gộp về dạng dựng sẵn (NFC).
+        // Some platforms (e.g. Tiki) return names in decomposed form (Unicode NFD: "ô" + a separate combining dot U+0323). Combining marks are not \p{L}
+        // so the special-character regex split "chuột" into "chuô t" and accented marketing words did not match → normalise to the composed form (NFC).
         private static string ToComposed(string text)
             => text.IsNormalized(NormalizationForm.FormC) ? text : text.Normalize(NormalizationForm.FormC);
 
@@ -113,7 +113,7 @@ namespace ePriTrackerBackend.Services.Suggestions
 
         public bool IsPriceAcceptable(decimal candidatePrice, decimal referencePrice)
         {
-            // Chưa biết giá gốc → không lọc theo giá
+            // Original price unknown → no price filter
             if (referencePrice <= 0) return true;
 
             return candidatePrice > 0

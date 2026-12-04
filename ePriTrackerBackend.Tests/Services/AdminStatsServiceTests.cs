@@ -8,7 +8,7 @@ namespace ePriTrackerBackend.Tests.Services
 {
     public class AdminStatsServiceTests : IDisposable
     {
-        // 10:00 giờ VN ngày 14/11/2026
+        // 10:00 Vietnam time on 14/11/2026
         private static readonly DateTimeOffset Now = new(2026, 11, 14, 3, 0, 0, TimeSpan.Zero);
         private static readonly DateTime TodayVn = new(2026, 11, 14, 9, 0, 0);
 
@@ -41,7 +41,7 @@ namespace ePriTrackerBackend.Tests.Services
 
             var p1 = _db.AddProduct("https://fake.vn/a-p1.html", addedAt: TodayVn);
             var p2 = _db.AddProduct("https://fake.vn/b-p2.html", addedAt: TodayVn.AddDays(-1));
-            _db.AddProduct("https://fake.vn/c-p3.html", addedAt: TodayVn.AddDays(-40)); // không ai theo dõi, ngoài 30 ngày
+            _db.AddProduct("https://fake.vn/c-p3.html", addedAt: TodayVn.AddDays(-40)); // nobody tracks it, outside the 30 days
             var other = _db.AddProduct("https://shop-cu.vn/x", addedAt: TodayVn);
             _db.Track(alice, p1);
             _db.Track(bob, p1);
@@ -89,9 +89,9 @@ namespace ePriTrackerBackend.Tests.Services
             foreach (var p in new[] { dropped, newlyAdded, raised }) _db.Track(user, p);
 
             AddHistory(dropped, 1200, Now.AddDays(-20));
-            AddHistory(dropped, 1000, Now.AddDays(-8));  // giá lúc đầu cửa sổ 7 ngày
+            AddHistory(dropped, 1000, Now.AddDays(-8));  // price at the start of the 7-day window
             AddHistory(dropped, 800, Now.AddDays(-1));
-            AddHistory(newlyAdded, 500, Now.AddDays(-2)); // thêm trong tuần → so với điểm đầu tiên
+            AddHistory(newlyAdded, 500, Now.AddDays(-2)); // added this week → compared with its first point
             AddHistory(newlyAdded, 450, Now.AddHours(-2));
             AddHistory(raised, 1000, Now.AddDays(-9));
 

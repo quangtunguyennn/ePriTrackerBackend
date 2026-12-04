@@ -23,7 +23,7 @@ namespace ePriTrackerBackend.Controllers
         }
 
         // =======================================================
-        // PHẦN 1: API DÀNH CHO ADMIN QUẢN LÝ SỰ KIỆN
+        // PART 1: ADMIN EVENT MANAGEMENT API
         // =======================================================
 
         [HttpGet("crawlPreview")]
@@ -51,7 +51,7 @@ namespace ePriTrackerBackend.Controllers
                     ? "Event published successfully!"
                     : "This event already exists; its visibility has been updated!";
 
-                // Cào ngay để Admin biết sự kiện có sản phẩm không (trang coupon / chưa mở bán thì người dùng mở ra sẽ trống)
+                // Scrape now so the Admin knows whether the event has products (coupon pages / sales not open yet would look empty to users)
                 int? productCount = await _eventService.CheckLiveProductCountAsync(tikiEvent.EventId);
                 string note = productCount switch
                 {
@@ -68,7 +68,7 @@ namespace ePriTrackerBackend.Controllers
             }
         }
 
-        // Admin lấy TẤT CẢ sự kiện (cả ẩn và hiện) để quản lý
+        // The Admin gets ALL events (hidden and visible) to manage them
         [HttpGet("getAllEventsAdmin")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> GetAllEventsAdmin()
@@ -76,7 +76,7 @@ namespace ePriTrackerBackend.Controllers
             return Ok(await _eventService.GetAllForAdminAsync());
         }
 
-        // Bật/Tắt trạng thái IsPublished (Soft Delete / Gỡ bài / Đăng lại)
+        // Toggle IsPublished (soft delete / unpublish / republish)
         [HttpPut("togglePublish/{eventId}")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> TogglePublish(Guid eventId)
@@ -88,11 +88,11 @@ namespace ePriTrackerBackend.Controllers
         }
 
         // =======================================================
-        // PHẦN 2: API DÀNH CHO USER VÀ ADMIN ĐỂ HIỂN THỊ
+        // PART 2: DISPLAY API FOR USERS AND ADMINS
         // =======================================================
 
         [HttpGet("getPublishedEvents")]
-        [AllowAnonymous] // Khách xem được sự kiện; theo dõi (trackDeal) mới cần đăng nhập
+        [AllowAnonymous] // Visitors can view events; tracking (trackDeal) requires sign-in
         public async Task<IActionResult> GetPublishedEvents()
         {
             return Ok(await _eventService.GetPublishedAsync());
@@ -149,7 +149,7 @@ namespace ePriTrackerBackend.Controllers
         {
             try
             {
-                // Khách chỉ đọc cache (không kích hoạt cào sàn); người đã đăng nhập giữ hành vi cũ
+                // Visitors only read the cache (never trigger scraping); signed-in users keep the original behaviour
                 bool isSignedIn = User.Identity?.IsAuthenticated == true;
                 var result = await _eventService.GetLiveProductsAsync(eventId, allowScrape: isSignedIn);
 
@@ -237,7 +237,7 @@ namespace ePriTrackerBackend.Controllers
         {
             try
             {
-                // Lấy thông tin User đang đăng nhập từ Token
+                // Get the signed-in user from the token
                 var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value);
 
                 var result = await _tracking.TrackDealAsync(userId, request);

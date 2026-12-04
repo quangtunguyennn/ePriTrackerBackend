@@ -30,12 +30,12 @@ namespace ePriTrackerBackend.Tests.Services
         {
             var ctx = _db.Context;
             _service = new SuggestionService(new ProductRepository(ctx), new SuggestionRepository(ctx), _finder, new EfUnitOfWork(ctx), new SingleScraperResolver(new FakePlatformScraper()),
-                new ConfigurationBuilder().Build(), NullLogger<SuggestionService>.Instance); // không cấu hình → mặc định 30 phút
+                new ConfigurationBuilder().Build(), NullLogger<SuggestionService>.Instance); // no configuration → default 30 minutes
         }
 
         public void Dispose() => _db.Dispose();
 
-        /// <param name="ageMinutes">Gợi ý được cào cách đây bao nhiêu phút (mặc định: vừa cào).</param>
+        /// <param name="ageMinutes">How many minutes ago the suggestion was scraped (default: just now).</param>
         private static SuggestionProduct Suggestion(Product product, string name, decimal price, int ageMinutes = 0) => new()
         {
             SuggestionProductId = Guid.NewGuid(), ProductId = product.ProductId, ProductName = name, Price = price, ImageURL = "i", ProductLink = "l",
@@ -48,7 +48,7 @@ namespace ePriTrackerBackend.Tests.Services
             var product = _db.AddProduct("https://fake.vn/a-p1.html");
             var onFake = Suggestion(product, "A", 500);
             onFake.ProductLink = "https://fake.vn/b-p2.html";
-            var unknown = Suggestion(product, "B", 600); // link "l" – không thuộc sàn nào
+            var unknown = Suggestion(product, "B", 600); // link "l" – belongs to no platform
             _db.Context.SuggestionProduct.AddRange(onFake, unknown);
             _db.Context.SaveChanges();
 
@@ -122,8 +122,8 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Theory]
-        [InlineData(false)] // lỗi mạng / bị chặn
-        [InlineData(true)]  // cào được nhưng không ra gợi ý nào
+        [InlineData(false)] // network error / blocked
+        [InlineData(true)]  // scraped but no suggestions found
         public async Task Get_StaleSuggestions_ScrapeFailsOrEmpty_KeepsOldOnes(bool emptyResult)
         {
             var product = _db.AddProduct("https://fake.vn/a-p1.html");
@@ -140,8 +140,8 @@ namespace ePriTrackerBackend.Tests.Services
         [Fact]
         public async Task Get_ParallelRequests_ScrapeOnlyOnce()
         {
-            // React StrictMode (dev) gọi API 2 lần cùng lúc khi mở trang
-            // (Request 1 dừng trong lúc cào – không đụng DB – để request 2 kịp tới và phải chờ khoá; SQLite test dùng chung một kết nối.)
+            // React StrictMode (dev) calls the API twice at once when the page opens
+            // (Request 1 pauses while scraping – without touching the DB – so request 2 arrives and must wait for the lock; the test SQLite shares one connection.)
             var product = _db.AddProduct("https://fake.vn/a-p1.html");
             using var scraping = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
@@ -153,7 +153,7 @@ namespace ePriTrackerBackend.Tests.Services
             var first = Task.Run(() => _service.GetSuggestionsAsync(product.ProductId));
             Assert.True(scraping.Wait(TimeSpan.FromSeconds(5)));
             var secondCall = Task.Run(() => second.GetSuggestionsAsync(product.ProductId));
-            await Task.Delay(200); // request 2 đọc DB (chưa có gợi ý) rồi đứng chờ khoá
+            await Task.Delay(200); // request 2 reads the DB (no suggestions yet) and then waits for the lock
             release.Set();
             var results = await Task.WhenAll(first, secondCall);
 

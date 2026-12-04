@@ -6,15 +6,15 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace ePriTrackerBackend.Services.Admin
 {
-    /// <summary>Tab "Sự kiện – Sàn tự đăng" của trang Admin (CellphoneS, HACOM, GearVN). Sự kiện Tiki vẫn qua EventService như cũ.</summary>
+    /// <summary>"Events – auto-published" tab of the Admin page (CellphoneS, HACOM, GearVN). Tiki events still go through EventService.</summary>
     public interface IAdminEventService
     {
         Task<List<AutoEventPlatformDTO>> GetAutoEventsAsync();
 
-        /// <returns>null nếu sàn không tự đăng sự kiện.</returns>
+        /// <returns>null if the platform does not auto-publish events.</returns>
         Task<AutoEventPlatformDTO> SyncNowAsync(string platform, CancellationToken cancellationToken = default);
 
-        /// <returns>null nếu không có sự kiện, hoặc là sự kiện Tiki (Admin quản lý bằng nút đăng/gỡ riêng).</returns>
+        /// <returns>null if the event does not exist, or is a Tiki event (managed by the Admin with its own publish/unpublish buttons).</returns>
         Task<AdminAutoEventDTO> SetHiddenAsync(Guid eventId, bool hidden);
     }
 
@@ -56,7 +56,7 @@ namespace ePriTrackerBackend.Services.Admin
             var name = AutoPlatforms().FirstOrDefault(p => string.Equals(p, platform, StringComparison.OrdinalIgnoreCase));
             if (name == null) return null;
 
-            // Dùng chung khoá với job 15 phút (AutoEventSyncService) → không chạy chồng; lỗi đọc sàn ghi vào LastSync
+            // Shares the lock with the 15-minute job (AutoEventSyncService) → no overlapping runs; platform read errors go into LastSync
             await _sync.SyncPlatformAsync(name, cancellationToken);
             return await BuildPlatformAsync(name);
         }

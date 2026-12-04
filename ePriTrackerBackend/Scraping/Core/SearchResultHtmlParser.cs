@@ -9,21 +9,21 @@ using Microsoft.Extensions.Logging;
 namespace ePriTrackerBackend.Scraping.Core
 {
     /// <summary>
-    /// Đọc danh sách sản phẩm từ HTML trang tìm kiếm của các sàn không có API JSON (HACOM, GearVN).
-    /// Không phụ thuộc class CSS của từng sàn. Đi từ GIÁ: tìm các phần tử chứa giá tiền, với mỗi phần tử leo lên
-    /// thẻ cha nhỏ nhất có chứa link trang sản phẩm (do scraper của sàn nhận diện) = "thẻ sản phẩm",
-    /// rồi lấy tên / giá / ảnh trong thẻ đó. Thẻ thiếu tên hoặc giá bị bỏ.
-    /// (Bản trước đi từ link; dễ hỏng khi thẻ có thêm link danh mục/thương hiệu – HACOM dùng chung dạng slug cho cả
-    /// sản phẩm và danh mục nên link danh mục cũng bị coi là link sản phẩm.)
+    /// Reads the product list from the search page HTML of platforms without a JSON API (HACOM, GearVN).
+    /// Does not depend on each platform's CSS classes. Starts from the PRICE: find elements containing a price, then for each one climb to
+    /// the smallest ancestor that contains a product page link (recognised by the platform scraper) = the "product card",
+    /// and read the name / price / image inside that card. Cards without a name or price are skipped.
+    /// (The previous version started from links; it broke when a card also had category/brand links – HACOM uses the same slug format for
+    /// products and categories, so category links were also treated as product links.)
     /// </summary>
     public static class SearchResultHtmlParser
     {
         private const int MaxCardDepth = 8;
-        private const int MaxLinksPerCard = 6;   // thẻ có nhiều hơn → đã leo quá cao tới cả lưới sản phẩm
+        private const int MaxLinksPerCard = 6;   // a card with more links than this → we climbed too high, up to the whole product grid
         private const int MinNameLength = 5;
         private const decimal MinPlausiblePrice = 1000m;
 
-        // "26.990.000đ", "26,990,000 ₫", "40.890.000 VND". Số đi sau "giảm / tiết kiệm / trả góp..." là số tiền giảm, không phải giá bán.
+        // "26.990.000đ", "26,990,000 ₫", "40.890.000 VND". A number after "giảm / tiết kiệm / trả góp..." is a discount amount, not the selling price.
         private static readonly Regex PriceRegex = new(
             @"(?<prefix>giảm|tiết kiệm|trả góp|trả trước)?\s*(?<num>\d{1,3}(?:[.,]\d{3})+)\s*(?:đ|₫|vnđ|vnd)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -31,35 +31,35 @@ namespace ePriTrackerBackend.Scraping.Core
         private static readonly Regex WhiteSpaceRegex = new(@"\s+", RegexOptions.Compiled);
         private static readonly Regex ClassTokenSplitRegex = new(@"[\s_\-]+", RegexOptions.Compiled);
 
-        // Token trong class CSS cho biết đây KHÔNG phải giá bán hiện tại (giá cũ, giá trả góp...)
+        // CSS class tokens meaning this is NOT the current selling price (old price, instalment price...)
         private static readonly HashSet<string> NotCurrentPriceTokens = new(StringComparer.OrdinalIgnoreCase)
         {
             "old", "del", "regular", "origin", "original", "through", "strike", "install", "installment", "tragop", "compare"
         };
 
-        // Token trong class CSS của chữ GẠCH NGANG (giá gốc): Tailwind "line-through", "old-price", "price-del"...
-        // – bỏ khi đọc chữ hiển thị như thẻ <del>/<s> (HACOM gạch giá bằng CSS, không dùng <del>)
+        // CSS class tokens of STRUCK-THROUGH text (original price): Tailwind "line-through", "old-price", "price-del"...
+        // – skipped when reading visible text, like <del>/<s> (HACOM strikes prices with CSS, not <del>)
         private static readonly HashSet<string> StrikeThroughTokens = new(StringComparer.OrdinalIgnoreCase) { "through", "strike", "del", "old" };
 
-        // Thuộc tính title là chữ của nút bấm, không phải tên sản phẩm
+        // The title attribute holds button text, not the product name
         private static readonly HashSet<string> CallToActionTitles = new(StringComparer.OrdinalIgnoreCase)
         {
             "Xem chi tiết", "Chi tiết", "Xem thêm", "Mua ngay", "Thêm vào giỏ", "Thêm vào giỏ hàng", "So sánh", "Xem nhanh"
         };
 
-        // "Mã: MELO0271", "SKU: ABC" – nhãn mã hàng đặt trong thẻ tiêu đề
+        // "Mã: MELO0271", "SKU: ABC" – product code labels placed inside the heading
         private static readonly Regex CodeLabelRegex = new(@"^(mã|ma|sku|code)\s*(sp|sản phẩm)?\s*[:#]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly string[] ImageAttributes = { "data-src", "data-lazy-src", "data-original", "src" };
         private static readonly string[] ImagePlaceholderHints = { "placeholder", "placehoder", "loading", "blank" };
 
-        /// <summary>Ghép từ khoá (đã mã hoá URL) vào mẫu URL có "{0}".</summary>
+        /// <summary>Inserts the (URL-encoded) keyword into a URL template containing "{0}".</summary>
         public static string BuildSearchUrl(string template, string keyword)
             => string.Format(template, Uri.EscapeDataString(keyword.Trim()));
 
         /// <summary>
-        /// Không đọc được sản phẩm nào → lưu HTML vào thư mục tạm để xem trang thật trông thế nào
-        /// (sai URL tìm kiếm? bị chặn? trang nạp bằng JavaScript? hay chỉ là không có kết quả?).
+        /// No product could be read → save the HTML to the temp folder to see what the real page looks like
+        /// (wrong search URL? blocked? page rendered by JavaScript? or simply no results?).
         /// </summary>
         public static void DumpForDebug(ILogger logger, string platform, string searchUrl, string html)
         {
@@ -67,21 +67,21 @@ namespace ePriTrackerBackend.Scraping.Core
             {
                 string path = Path.Combine(Path.GetTempPath(), $"scrape-debug-{platform}.html");
                 File.WriteAllText(path, html ?? "");
-                logger.LogWarning("[{Platform}] Không đọc được sản phẩm nào từ {Url} (HTML {Length} ký tự). Đã lưu HTML để kiểm tra: {Path}",
+                logger.LogWarning("[{Platform}] Could not read any product from {Url} (HTML {Length} chars). HTML saved for inspection: {Path}",
                     platform, searchUrl, html?.Length ?? 0, path);
             }
             catch (Exception ex)
             {
-                logger.LogDebug(ex, "Không lưu được HTML debug.");
+                logger.LogDebug(ex, "Could not save the debug HTML.");
             }
         }
 
-        /// <param name="html">HTML trang tìm kiếm.</param>
-        /// <param name="pageUrl">URL trang tìm kiếm – để đổi link tương đối thành tuyệt đối.</param>
+        /// <param name="html">Search page HTML.</param>
+        /// <param name="pageUrl">Search page URL – used to turn relative links into absolute ones.</param>
         /// <param name="resolveProduct">
-        /// Nhận URL tuyệt đối; trả (URL chuẩn hoá, mã ngoài) nếu là trang sản phẩm của sàn, ngược lại null.
+        /// Receives an absolute URL; returns (canonical URL, external ID) if it is a product page of the platform, otherwise null.
         /// </param>
-        /// <param name="limit">Số sản phẩm tối đa.</param>
+        /// <param name="limit">Maximum number of products.</param>
         public static IReadOnlyList<ScrapedProduct> Parse(
             string html,
             string pageUrl,
@@ -95,7 +95,7 @@ namespace ePriTrackerBackend.Scraping.Core
             var document = new HtmlDocument();
             document.LoadHtml(html);
 
-            // 1) Mọi thẻ <a> trỏ tới trang sản phẩm (giải mã link đúng một lần)
+            // 1) Every <a> tag pointing to a product page (decode the link exactly once)
             var anchors = document.DocumentNode.SelectNodes("//a[@href]");
             if (anchors == null) return results;
 
@@ -109,11 +109,11 @@ namespace ePriTrackerBackend.Scraping.Core
             }
             if (productByAnchor.Count == 0) return results;
 
-            // 2) Các phần tử chứa giá bán (theo thứ tự xuất hiện trong trang)
+            // 2) Elements containing a selling price (in page order)
             var priceNodes = new List<HtmlNode>();
             CollectPriceNodes(document.DocumentNode, priceNodes);
 
-            // 3) Mỗi giá → thẻ sản phẩm gần nhất
+            // 3) Each price → nearest product card
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var priceNode in priceNodes)
             {
@@ -131,8 +131,8 @@ namespace ePriTrackerBackend.Scraping.Core
             return results;
         }
 
-        // Leo từ phần tử giá lên cha nhỏ nhất có chứa link sản phẩm. Trong thẻ có nhiều link (sản phẩm + danh mục/thương hiệu)
-        // thì chọn link có nhiều thẻ <a> trỏ tới nhất (ảnh + tiêu đề), có ảnh/tiêu đề, chữ dài nhất.
+        // Climb from the price element to the smallest ancestor containing a product link. If the card has several links (product + category/brand),
+        // pick the link with the most <a> tags pointing to it (image + title), that has an image/title, and the longest text.
         private static bool TryFindCard(
             HtmlNode priceNode,
             Dictionary<HtmlNode, (string Url, string ExternalId)> productByAnchor,
@@ -182,8 +182,8 @@ namespace ePriTrackerBackend.Scraping.Core
             Dictionary<HtmlNode, (string Url, string ExternalId)> productByAnchor,
             Uri baseUri)
         {
-            // Tên/ảnh có thể nằm ngoài phần tử chứa giá (HACOM: giá trong một <a>, tên trong <a> khác cùng thẻ) → tìm trong
-            // phạm vi rộng hơn: leo lên tối đa MaxNameScopeLevels cấp, chừng nào cấp cha chỉ chứa link của CÙNG sản phẩm này.
+            // The name/image may sit outside the price element (HACOM: price in one <a>, name in another <a> of the same card) → search in
+            // a wider scope: climb up to MaxNameScopeLevels levels, as long as the parent only contains links of THIS same product.
             var scope = ExpandToSameProduct(card, url, productByAnchor);
 
             var productAnchors = scope.DescendantsAndSelf()
@@ -224,10 +224,10 @@ namespace ePriTrackerBackend.Scraping.Core
             return scope;
         }
 
-        // ---------- Phần tử giá ----------
+        // ---------- Price elements ----------
 
-        // Duyệt cây một lần: thêm vào danh sách các phần tử "nhỏ nhất" có chữ chứa giá bán.
-        // Trả (chữ hiển thị, có giá ở phía dưới hay không).
+        // Walk the tree once: collect the "smallest" elements whose text contains a selling price.
+        // Returns (visible text, whether a price exists further down).
         private static (string Text, bool Matched) CollectPriceNodes(HtmlNode node, List<HtmlNode> found)
         {
             if (node.Name is "script" or "style" or "noscript" or "head" or "del" or "s" or "strike")
@@ -260,12 +260,12 @@ namespace ePriTrackerBackend.Scraping.Core
             return (all, false);
         }
 
-        // ---------- Tên ----------
+        // ---------- Name ----------
 
         private static string FindName(HtmlNode card, List<HtmlNode> productAnchors)
         {
-            // 1) thuộc tính title của link sản phẩm hoặc phần tử bên trong link (HACOM: <a title="Xem chi tiết"><h3 title="Tên thật">),
-            //    bỏ chữ của nút bấm
+            // 1) title attribute of the product link or an element inside it (HACOM: <a title="Xem chi tiết"><h3 title="Real name">),
+            //    skipping button text
             foreach (var a in productAnchors)
             {
                 var title = a.DescendantsAndSelf()
@@ -274,29 +274,29 @@ namespace ePriTrackerBackend.Scraping.Core
                 if (title != null) return title;
             }
 
-            // 2) thẻ tiêu đề – ưu tiên nằm trong link sản phẩm; bỏ nhãn mã hàng ("Mã: MELO0271")
+            // 2) heading tag – preferably inside the product link; skip product code labels ("Mã: MELO0271")
             var heading = productAnchors.SelectMany(a => a.Descendants()).Concat(card.DescendantsAndSelf())
                 .Where(n => n.Name is "h1" or "h2" or "h3" or "h4")
                 .Select(n => Clean(n.InnerText))
                 .FirstOrDefault(t => t.Length >= MinNameLength && !CodeLabelRegex.IsMatch(t));
             if (heading != null) return heading;
 
-            // 3) phần tử lá có class chứa từ "name"/"title" (vd GearVN: <p class="product-card-name">) – thẻ link bọc cả card
-            //    nên chữ trong link lẫn nhãn "Giảm 15%", màu sắc... Đặt sau tiêu đề để sàn đã dùng h3 (HACOM) không đổi.
+            // 3) leaf element whose class contains "name"/"title" (e.g. GearVN: <p class="product-card-name">) – the link wraps the whole card
+            //    so its text mixes in labels like "Giảm 15%", colours... Placed after headings so platforms using h3 (HACOM) are unchanged.
             var named = card.Descendants()
                 .Where(n => n.NodeType == HtmlNodeType.Element && HasNameClass(n) && !n.Descendants().Any(HasNameClass))
                 .Select(n => Clean(n.InnerText))
                 .FirstOrDefault(t => t.Length >= MinNameLength && ParsePrice(t) == null);
             if (named != null) return named;
 
-            // 4) chữ trong link (bỏ phần giá nếu link bọc cả card)
+            // 4) link text (without the price if the link wraps the whole card)
             var anchorText = productAnchors
                 .Select(a => Clean(PriceRegex.Replace(a.InnerText ?? "", " ")))
                 .OrderByDescending(t => t.Length)
                 .FirstOrDefault();
             if (anchorText != null && anchorText.Length >= MinNameLength) return anchorText;
 
-            // 5) alt của ảnh
+            // 5) image alt
             return card.DescendantsAndSelf("img")
                 .Select(i => Clean(i.GetAttributeValue("alt", "")))
                 .FirstOrDefault(t => t.Length >= MinNameLength) ?? "";
@@ -307,11 +307,11 @@ namespace ePriTrackerBackend.Scraping.Core
                && ClassTokenSplitRegex.Split(node.GetAttributeValue("class", ""))
                    .Any(t => t.Equals("name", StringComparison.OrdinalIgnoreCase) || t.Equals("title", StringComparison.OrdinalIgnoreCase));
 
-        // ---------- Giá ----------
+        // ---------- Price ----------
 
         private static decimal? FindPrice(HtmlNode card)
         {
-            // 1) Phần tử "lá" có class chứa "price" (bỏ giá cũ / trả góp; bỏ phần tử bao ngoài có chứa phần tử price khác)
+            // 1) "Leaf" element whose class contains "price" (skip old/instalment prices; skip wrappers that contain another price element)
             foreach (var node in card.DescendantsAndSelf())
             {
                 if (!HasPriceClass(node) || IsNotCurrentPrice(node)) continue;
@@ -321,7 +321,7 @@ namespace ePriTrackerBackend.Scraping.Core
                 if (price != null) return price;
             }
 
-            // 2) Giá đầu tiên trong chữ của card (đã bỏ <del>/<s>/<strike>)
+            // 2) First price in the card text (with <del>/<s>/<strike> removed)
             return ParsePrice(VisibleText(card));
         }
 
@@ -350,7 +350,7 @@ namespace ePriTrackerBackend.Scraping.Core
             return null;
         }
 
-        // Chữ hiển thị của node, bỏ script/style và giá gạch ngang
+        // Visible text of the node, without script/style and struck-through prices
         private static string VisibleText(HtmlNode node)
         {
             var sb = new StringBuilder();
@@ -373,11 +373,11 @@ namespace ePriTrackerBackend.Scraping.Core
                 AppendText(child, sb);
         }
 
-        // ---------- Ảnh ----------
+        // ---------- Image ----------
 
         private static string FindImage(HtmlNode card, List<HtmlNode> productAnchors, Uri baseUri)
         {
-            // Ưu tiên ảnh nằm trong link sản phẩm (tránh huy hiệu/icon khuyến mãi ở ngoài link)
+            // Prefer images inside the product link (avoids promo badges/icons outside the link)
             var images = productAnchors.SelectMany(a => a.DescendantsAndSelf("img"))
                 .Concat(card.DescendantsAndSelf("img"));
 
@@ -408,7 +408,7 @@ namespace ePriTrackerBackend.Scraping.Core
             return TryResolveUrl(baseUri, value, out url);
         }
 
-        // ---------- Tiện ích ----------
+        // ---------- Helpers ----------
 
         private static bool TryResolveUrl(Uri baseUri, string href, out string absolute)
         {

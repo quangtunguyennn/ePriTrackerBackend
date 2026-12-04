@@ -3,15 +3,15 @@ using ePriTrackerBackend.Scraping.Tiki;
 namespace ePriTrackerBackend.Tests.Scraping
 {
     /// <summary>
-    /// Các case TryGetProductId / ToAbsoluteUrl / FormatEventTitle GIỮ NGUYÊN expected từ characterization test
-    /// giai đoạn 0 (ProductRepository.ProductIdRegex, SuggestionCrawlService.BuildFullTikiUrl, EventRepository.FormatEventTitleFromUrl).
+    /// TryGetProductId / ToAbsoluteUrl / FormatEventTitle cases KEEP the expected values from the phase 0 characterization tests
+    /// (ProductRepository.ProductIdRegex, SuggestionCrawlService.BuildFullTikiUrl, EventRepository.FormatEventTitleFromUrl).
     /// </summary>
     public class TikiUrlParserTests
     {
         [Theory]
         [InlineData("https://tiki.vn/dien-thoai-iphone-15-p184036446.html", "184036446")]
         [InlineData("https://tiki.vn/abc-p123.html?spid=456", "123")]
-        [InlineData("https://tiki.vn/product-p999.HTML", "999")]          // không phân biệt hoa thường
+        [InlineData("https://tiki.vn/product-p999.HTML", "999")]          // case-insensitive
         [InlineData("https://tiki.vn/dien-thoai-p12a-p34.html", "34")]
         public void TryGetProductId_ExtractsId(string link, string expectedId)
         {
@@ -33,10 +33,10 @@ namespace ePriTrackerBackend.Tests.Scraping
         [Theory]
         [InlineData("https://tiki.vn/abc-p123.html", true)]
         [InlineData("http://tiki.vn/abc-p123.html", true)]
-        [InlineData("tiki.vn/abc-p123.html", true)]                 // người dùng dán thiếu https://
+        [InlineData("tiki.vn/abc-p123.html", true)]                 // user pasted without https://
         [InlineData("  https://TIKI.VN/abc-p123.html  ", true)]
-        [InlineData("https://tka.tiki.vn/widget/api", true)]        // tên miền con
-        [InlineData("https://shopee.vn/abc-p123.html", false)]      // trước đây bị nhận nhầm là Tiki (chỉ dựa regex)
+        [InlineData("https://tka.tiki.vn/widget/api", true)]        // subdomain
+        [InlineData("https://shopee.vn/abc-p123.html", false)]      // previously mistaken for Tiki (regex only)
         [InlineData("https://nottiki.vn/abc-p123.html", false)]
         [InlineData("https://tiki.vn.evil.com/abc-p123.html", false)]
         [InlineData("abc-p123.html", false)]
@@ -53,7 +53,7 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal("https://tiki.vn/product-p123.html", TikiUrlParser.NormalizeProductUrl("123"));
         }
 
-        // Giữ nguyên cách PriceCrawlerService cũ dựng API path (có spid nếu link có)
+        // Same API path as the old PriceCrawlerService (with spid if the link has it)
         [Theory]
         [InlineData("https://tiki.vn/product-p123.html", "/api/v2/products/123")]
         [InlineData("https://tiki.vn/abc-p123.html?spid=456", "/api/v2/products/123?spid=456")]
@@ -96,7 +96,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         [InlineData("fonterra-chinh-hang", "Fonterra Chinh Hang")]
         [InlineData("a--b", "A B")]
         [InlineData("UPPER-case-words", "UPPER Case Words")]
-        [InlineData("https://tiki.vn/khuyen-mai/ngay-hoi-sieu-sale/", TikiUrlParser.DefaultEventTitle)] // dấu "/" cuối → slug rỗng
+        [InlineData("https://tiki.vn/khuyen-mai/ngay-hoi-sieu-sale/", TikiUrlParser.DefaultEventTitle)] // trailing "/" → empty slug
         [InlineData("https://tiki.vn/", TikiUrlParser.DefaultEventTitle)]
         [InlineData("", TikiUrlParser.DefaultEventTitle)]
         [InlineData(null, TikiUrlParser.DefaultEventTitle)]

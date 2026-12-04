@@ -3,8 +3,8 @@ using ePriTrackerBackend.Scraping.Abstractions;
 namespace ePriTrackerBackend.Scraping.Core
 {
     /// <summary>
-    /// Context của Strategy Pattern: nhận tất cả <see cref="IPlatformScraper"/> đã đăng ký trong DI
-    /// và chọn strategy đầu tiên nhận xử lý link.
+    /// Strategy Pattern context: receives every <see cref="IPlatformScraper"/> registered in DI
+    /// and picks the first strategy that accepts the link.
     /// </summary>
     public class PlatformScraperResolver : IPlatformScraperResolver
     {

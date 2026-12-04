@@ -4,14 +4,14 @@ using Hangfire.Storage;
 
 namespace ePriTrackerBackend.Services.Admin
 {
-    /// <summary>Đọc trạng thái job nền – tách khỏi Hangfire để test không cần kho Hangfire.</summary>
+    /// <summary>Reads background job status – separated from Hangfire so tests do not need a Hangfire storage.</summary>
     public interface IJobStatusReader
     {
         IReadOnlyList<RecurringJobStatusDTO> GetRecurringJobs();
         JobCountsDTO GetJobCounts();
     }
 
-    /// <summary>Đọc từ kho Hangfire đang dùng (SQL Server) – cùng dữ liệu với Dashboard /hangfire.</summary>
+    /// <summary>Reads from the Hangfire storage in use (SQL Server) – same data as the /hangfire dashboard.</summary>
     public class HangfireJobStatusReader : IJobStatusReader
     {
         public IReadOnlyList<RecurringJobStatusDTO> GetRecurringJobs()
@@ -44,7 +44,7 @@ namespace ePriTrackerBackend.Services.Admin
             };
         }
 
-        // Hangfire lưu giờ UTC dạng DateTime
+        // Hangfire stores UTC times as DateTime
         private static DateTimeOffset? AsUtc(DateTime? value)
             => value.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(value.Value, DateTimeKind.Utc)) : null;
     }

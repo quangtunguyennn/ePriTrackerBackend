@@ -8,12 +8,12 @@ namespace ePriTrackerBackend.Services
         public const int MaxRecentErrors = 50;
         private const int MaxTextLength = 300;
 
-        // Đếm theo tên chiến lược để thêm chiến lược mới không phải sửa class này (OCP).
-        // ConcurrentDictionary.AddOrUpdate an toàn trong môi trường đa luồng của Hangfire.
+        // Counts by strategy name so adding a strategy does not require changing this class (OCP).
+        // ConcurrentDictionary.AddOrUpdate is safe in Hangfire's multi-threaded environment.
         private readonly ConcurrentDictionary<string, int> _successCounts = new ConcurrentDictionary<string, int>();
         private int _failedCount = 0;
 
-        // Số liệu chi tiết cho trang Admin: theo (sàn, loại thao tác) + hàng đợi lỗi gần nhất – ghi/đọc dưới một khoá
+        // Detailed figures for the Admin page: by (platform, operation) + a queue of recent errors – written/read under one lock
         private readonly object _detailLock = new();
         private readonly Dictionary<(string Platform, string Operation), StatsBucket> _buckets = new();
         private readonly LinkedList<ScrapeErrorEntry> _recentErrors = new();
@@ -76,7 +76,7 @@ namespace ePriTrackerBackend.Services
         {
             var summary = GetStrategySummary();
 
-            // Giữ nguyên shape JSON cũ của /api/admin/metrics/scraper
+            // Keep the old JSON shape of /api/admin/metrics/scraper
             return new
             {
                 TotalRequests = summary.TotalRequests,

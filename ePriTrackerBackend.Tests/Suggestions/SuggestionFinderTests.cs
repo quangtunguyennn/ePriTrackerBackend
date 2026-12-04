@@ -7,7 +7,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
 {
     public class SuggestionFinderTests
     {
-        /// <summary>Sàn giả có tìm kiếm: nhận link bắt đầu bằng <c>prefix</c>; chuẩn hoá link = bỏ query.</summary>
+        /// <summary>Fake searchable platform: accepts links starting with <c>prefix</c>; canonical link = query removed.</summary>
         private sealed class SearchableFake : ISearchablePlatformScraper
         {
             private readonly string _prefix;
@@ -40,7 +40,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
             }
         }
 
-        /// <summary>Sàn giả KHÔNG có tìm kiếm (giống CellphoneS).</summary>
+        /// <summary>Fake platform WITHOUT search.</summary>
         private sealed class NonSearchableFake : IPlatformScraper
         {
             public string Platform => "NoSearch";
@@ -66,7 +66,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
         private static SuggestionFinder Finder(params IPlatformScraper[] scrapers)
             => new(new Resolver(scrapers), new SuggestionMatcher(), NullLogger<SuggestionFinder>.Instance);
 
-        // Giá tham chiếu của gợi ý = giá hiện tại (giá ban đầu nay lưu theo từng người ở bảng Item)
+        // The suggestion reference price = the current price (the initial price is now stored per user in the Item table)
         private static Product Original(string link = "https://fake/p1", decimal latestPrice = 1000) => new()
         {
             ProductId = Guid.NewGuid(),
@@ -82,10 +82,10 @@ namespace ePriTrackerBackend.Tests.Suggestions
         public async Task FiltersByNameAndPrice_AndMapsEntity()
         {
             var scraper = new SearchableFake("Fake", "https://fake/",
-                new ScrapedProduct { Name = "Tai nghe Sony WH-1000XM4", Price = 800, ImageUrl = "x.jpg", Url = "https://fake/x" }, // giữ
-                Candidate("Tai nghe Sony giá rẻ", 100, "https://fake/y"),                                                        // < 40% → loại
-                Candidate("Tai nghe Sony bản cao cấp", 1500, "https://fake/z"),                                                  // đắt hơn → loại
-                Candidate("Loa Bluetooth Sony", 500, "https://fake/w"));                                                         // khác loại → loại
+                new ScrapedProduct { Name = "Tai nghe Sony WH-1000XM4", Price = 800, ImageUrl = "x.jpg", Url = "https://fake/x" }, // kept
+                Candidate("Tai nghe Sony giá rẻ", 100, "https://fake/y"),                                                        // < 40% → dropped
+                Candidate("Tai nghe Sony bản cao cấp", 1500, "https://fake/z"),                                                  // more expensive → dropped
+                Candidate("Loa Bluetooth Sony", 500, "https://fake/w"));                                                         // different kind → dropped
             var options = new FetchOptions { Timeout = TimeSpan.FromSeconds(5) };
             var original = Original();
 
@@ -108,7 +108,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
         [Fact]
         public async Task NullFieldsFromScraper_GetEmptyDefaults()
         {
-            // Giá gốc = 0 → không lọc theo giá; ứng viên thiếu ảnh/link vẫn được giữ với chuỗi rỗng (như code cũ)
+            // Reference price = 0 → no price filter; candidates without image/link are kept with empty strings (like the old code)
             var scraper = new SearchableFake("Fake", "https://fake/", new ScrapedProduct { Name = "Tai nghe Sony", Price = null });
 
             var s = Assert.Single(await Finder(scraper).FindAsync(Original(latestPrice: 0)));
@@ -132,7 +132,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
         {
             var scraper = new SearchableFake("Fake", "https://fake/");
             var product = Original();
-            product.ProductName = "Chính hãng - Freeship"; // chỉ toàn từ quảng cáo → từ khoá rỗng
+            product.ProductName = "Chính hãng - Freeship"; // only marketing words → empty keyword
 
             Assert.Empty(await Finder(scraper).FindAsync(product));
             Assert.Null(scraper.LastKeyword);
@@ -152,7 +152,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
         [Fact]
         public async Task ProductOnNonSearchablePlatform_GetsSuggestionsFromOtherPlatforms()
         {
-            // Sản phẩm CellphoneS (không tìm kiếm được) → gợi ý lấy từ sàn có tìm kiếm (Tiki)
+            // CellphoneS product (not searchable) → suggestions come from searchable platforms (Tiki)
             var tiki = new SearchableFake("Tiki", "https://fake/", Candidate("Tai nghe Sony WH-1000XM4", 800, "https://fake/x"));
 
             var result = await Finder(new NonSearchableFake(), tiki).FindAsync(Original(link: "https://nosearch/p1"));
@@ -164,7 +164,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
         public async Task ExcludesTheOriginalProduct()
         {
             var scraper = new SearchableFake("Fake", "https://fake/",
-                Candidate("Tai nghe Bluetooth Sony WH-1000XM5", 1000, "https://fake/p1?spid=9"), // chính nó (khác query)
+                Candidate("Tai nghe Bluetooth Sony WH-1000XM5", 1000, "https://fake/p1?spid=9"), // itself (different query)
                 Candidate("Tai nghe Sony WH-1000XM4", 800, "https://fake/x"));
 
             var result = await Finder(scraper).FindAsync(Original(link: "https://fake/p1"));

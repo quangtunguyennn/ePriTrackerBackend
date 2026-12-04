@@ -25,7 +25,7 @@ namespace ePriTrackerBackend.Models.Context
         public DbSet<BlogCategory> BlogCategory { get; set; }
         public DbSet<BlogPost> BlogPost { get; set; }
 
-        // Bổ sung DbSet cho bảng Notification
+        // Notification table
         public DbSet<Notification> Notification { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -62,15 +62,15 @@ namespace ePriTrackerBackend.Models.Context
                 modelBuilder.Entity<GoogleVerificationChallenge>().Property(c => c.Subject).UseCollation("Latin1_General_100_BIN2");
             }
 
-            // 1. Cấu hình Khóa chính nâng cao
+            // 1. Composite primary keys
             modelBuilder.Entity<EventProduct>()
                 .HasKey(ep => new { ep.EventId, ep.ProductId });
 
-            // 2. Index cho Cronjob truy vấn sản phẩm siêu tốc (NextCrawlAt + ActiveTrackersCount)
+            // 2. Index for the cron job's fast product query (NextCrawlAt + ActiveTrackersCount)
             modelBuilder.Entity<Product>()
                 .HasIndex(p => new { p.NextCrawlAt, p.ActiveTrackersCount });
 
-            // 3. Index cho API lấy danh sách thông báo theo User (sắp xếp giảm dần theo thời gian)
+            // 3. Index for listing a user's notifications (newest first)
             modelBuilder.Entity<Notification>()
                 .HasIndex(n => new { n.UserId, n.CreatedAt });
         }

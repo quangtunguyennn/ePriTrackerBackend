@@ -6,8 +6,8 @@ namespace ePriTrackerBackend.Services
 {
     public interface IPriceHistoryService
     {
-        /// <param name="days">Số ngày gần nhất; 0 = toàn bộ.</param>
-        /// <returns>null nếu không có sản phẩm.</returns>
+        /// <param name="days">Number of recent days; 0 = everything.</param>
+        /// <returns>null if the product does not exist.</returns>
         Task<PriceHistoryDTO> GetAsync(Guid productId, int days, CancellationToken cancellationToken = default);
     }
 

@@ -74,7 +74,7 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.Equal(1, fake.StaleProducts);
             Assert.Equal(1, fake.OutOfStockProducts);
 
-            // Link không còn sàn hỗ trợ vẫn được đếm, gom vào "Khác"
+            // Links of platforms no longer supported are still counted, grouped under "Other"
             Assert.Equal(1, result.Platforms.Single(p => p.Platform == AdminMonitoringService.UnknownPlatform).TrackedProducts);
         }
 
@@ -98,8 +98,8 @@ namespace ePriTrackerBackend.Tests.Services
         public async Task Stale_UsesLastSuccessfulCrawl_NotLastPriceChange()
         {
             var user = _db.AddUser("u@test.vn");
-            var steadyPrice = _db.AddProduct("https://fake.vn/a-p1.html"); // giá đứng yên 10 ngày nhưng vừa cào được
-            var failing = _db.AddProduct("https://fake.vn/b-p2.html");     // 3 ngày không cào được
+            var steadyPrice = _db.AddProduct("https://fake.vn/a-p1.html"); // price unchanged for 10 days but just scraped
+            var failing = _db.AddProduct("https://fake.vn/b-p2.html");     // not scraped for 3 days
             _db.Track(user, steadyPrice);
             _db.Track(user, failing);
 

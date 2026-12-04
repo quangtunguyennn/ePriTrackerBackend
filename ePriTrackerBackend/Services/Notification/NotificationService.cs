@@ -8,29 +8,29 @@ namespace ePriTrackerBackend.Services.Notification
 {
     public interface INotificationService
     {
-        /// <summary>Thêm thông báo vào DbContext dùng chung (scoped) – bên gọi lưu bằng IUnitOfWork rồi gọi <see cref="PublishPendingAsync"/>.</summary>
+        /// <summary>Adds notifications to the shared (scoped) DbContext – the caller saves with IUnitOfWork and then calls <see cref="PublishPendingAsync"/>.</summary>
         Task ProcessPriceDropNotificationsAsync(Product product, decimal newPrice);
 
         /// <summary>
-        /// Sản phẩm vừa bị đánh dấu "không còn trên sàn": mỗi người đang theo dõi nhận 1 thông báo + 1 email.
-        /// Thêm vào DbContext dùng chung – bên gọi lưu bằng IUnitOfWork rồi gọi <see cref="PublishPendingAsync"/>.
+        /// A product was just flagged "gone from the platform": every user tracking it gets 1 notification + 1 email.
+        /// Added to the shared DbContext – the caller saves with IUnitOfWork and then calls <see cref="PublishPendingAsync"/>.
         /// </summary>
         Task ProcessDelistedNotificationsAsync(Product product);
 
         /// <summary>
-        /// Báo realtime (SignalR) cho những người vừa có thông báo mới. Gọi SAU KHI đã lưu DB, để trình duyệt tải lại thấy ngay thông báo.
+        /// Realtime push (SignalR) to the users who just got new notifications. Call AFTER saving to the DB so the browser sees them when it reloads.
         /// </summary>
         Task PublishPendingAsync();
     }
 
     /// <summary>
-    /// Thông báo lưu DỮ LIỆU (Type + Data JSON) để giao diện tự dựng câu theo ngôn ngữ người dùng chọn;
-    /// Title/Content là câu tiếng Anh dự phòng (FE gặp loại lạ, và cho các bản ghi cũ).
+    /// Notifications store DATA (Type + Data JSON) so the UI builds the sentence in the user's chosen language;
+    /// Title/Content are English fallback sentences (for unknown types on the FE, and for old records).
     /// </summary>
     public class NotificationService : INotificationService
     {
         private static readonly CultureInfo English = CultureInfo.GetCultureInfo("en-US");
-        // Giữ nguyên chữ có dấu trong JSON (dễ đọc khi xem DB); FE đọc bằng JSON.parse, không chèn thẳng vào HTML
+        // Keep accented characters as is in the JSON (readable in the DB); the FE reads it with JSON.parse, never inserts it into HTML
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -58,7 +58,7 @@ namespace ePriTrackerBackend.Services.Notification
 
             if (newPrice <= 0) return;
 
-            // 1. Lấy danh sách Item đạt TargetPrice, INCLUDE thêm thông tin User để lấy Email
+            // 1. Get Items that reached the TargetPrice, INCLUDING the User to get the email
             var eligibleItems = await dbContext.Item
                 .Include(i => i.User)
                 .Where(i => i.ProductId == product.ProductId
@@ -73,13 +73,13 @@ namespace ePriTrackerBackend.Services.Notification
 
             foreach (var item in eligibleItems)
             {
-                // LOGIC CHỐNG SPAM: Bỏ qua nếu đã thông báo và giá chưa giảm sâu hơn
+                // ANTI-SPAM: skip if already notified and the price has not dropped further
                 if (item.IsTargetNotified && item.LastNotifiedPrice.HasValue && newPrice >= item.LastNotifiedPrice.Value)
                 {
                     continue;
                 }
 
-                // 2. Tạo bản ghi Notification (In-App Bell): dữ liệu + câu tiếng Anh dự phòng
+                // 2. Create the Notification record (in-app bell): data + English fallback sentence
                 decimal target = item.TargetPrice.Value;
                 notificationsToAdd.Add(new Models.Entities.Notification
                 {
@@ -95,16 +95,16 @@ namespace ePriTrackerBackend.Services.Notification
                 });
                 _pendingUsers.Add(item.UserId);
 
-                // 3. Cập nhật cờ anti-spam trên bảng Item
+                // 3. Update the anti-spam flag on the Item table
                 item.IsTargetNotified = true;
                 item.LastNotifiedPrice = newPrice;
                 item.LastNotifiedAt = now;
                 dbContext.Item.Update(item);
 
-                // 4. GỬI EMAIL THÔNG BÁO TRỰC TIẾP
+                // 4. SEND THE NOTIFICATION EMAIL
                 if (item.User != null && !string.IsNullOrEmpty(item.User.Email))
                 {
-                    // Chạy gửi mail không chặn tiến trình chính (Fire-and-forget hoặc Task.Run)
+                    // Send mail without blocking the main flow (fire-and-forget via Task.Run)
                     _ = _emailService.SendPriceDropEmailAsync(
                         recipientEmail: item.User.Email,
                         recipientName: $"{item.User.FirstName} {item.User.LastName}".Trim(),
@@ -119,13 +119,13 @@ namespace ePriTrackerBackend.Services.Notification
             if (notificationsToAdd.Any())
             {
                 dbContext.Notification.AddRange(notificationsToAdd);
-                _logger.LogInformation("Đã tạo {Count} thông báo và gửi mail cho Sản phẩm ID {ProductId}", notificationsToAdd.Count, product.ProductId);
+                _logger.LogInformation("Created {Count} notifications and sent emails for product ID {ProductId}", notificationsToAdd.Count, product.ProductId);
             }
         }
 
         public async Task ProcessDelistedNotificationsAsync(Product product)
         {
-            // Mỗi người một lần (Item trùng của cùng người – nếu có – chỉ tính một)
+            // Once per user (duplicate Items of the same user – if any – count once)
             var users = (await _dbContext.Item
                     .Include(i => i.User)
                     .Where(i => i.ProductId == product.ProductId && i.User != null)
@@ -159,7 +159,7 @@ namespace ePriTrackerBackend.Services.Notification
 
                 if (!string.IsNullOrEmpty(user.Email))
                 {
-                    // Giống mail giảm giá: gửi không chặn job; lỗi gửi chỉ ghi log trong EmailService
+                    // Like the price drop email: sending does not block the job; send errors are only logged in EmailService
                     _ = _emailService.SendProductDelistedEmailAsync(
                         recipientEmail: user.Email,
                         recipientName: $"{user.FirstName} {user.LastName}".Trim(),
@@ -169,7 +169,7 @@ namespace ePriTrackerBackend.Services.Notification
                 }
             }
 
-            _logger.LogInformation("Đã tạo {Count} thông báo 'không còn trên sàn' cho Sản phẩm ID {ProductId}", users.Count, product.ProductId);
+            _logger.LogInformation("Created {Count} 'gone from the platform' notifications for product ID {ProductId}", users.Count, product.ProductId);
         }
 
         public async Task PublishPendingAsync()
@@ -184,12 +184,12 @@ namespace ePriTrackerBackend.Services.Notification
             }
             catch (Exception ex)
             {
-                // Realtime chỉ là tiện ích: lỗi đẩy không được làm hỏng job – trình duyệt vẫn thấy khi tải lại
-                _logger.LogWarning(ex, "Không đẩy được thông báo realtime tới {Count} người dùng.", users.Count);
+                // Realtime is only a convenience: a push error must not break the job – the browser still sees it after a reload
+                _logger.LogWarning(ex, "Could not push realtime notifications to {Count} users.", users.Count);
             }
         }
 
-        /// <summary>"1,500,000 ₫" – định dạng tiếng Anh cho câu dự phòng.</summary>
+        /// <summary>"1,500,000 ₫" – English format for the fallback sentence.</summary>
         public static string FormatPrice(decimal price) => price.ToString("N0", English) + " ₫";
 
         private static string Serialize(object data) => JsonSerializer.Serialize(data, JsonOptions);

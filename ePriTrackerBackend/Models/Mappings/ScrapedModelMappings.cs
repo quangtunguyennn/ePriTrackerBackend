@@ -5,8 +5,8 @@ using ePriTrackerBackend.Scraping.Abstractions;
 namespace ePriTrackerBackend.Models.Mappings
 {
     /// <summary>
-    /// Chuyển dữ liệu cào được (không phụ thuộc sàn) sang entity/DTO của API.
-    /// Giá trị mặc định giữ nguyên như code cũ để response không đổi.
+    /// Maps platform-independent scraped data to the API's entities/DTOs.
+    /// Default values match the old code so responses do not change.
     /// </summary>
     public static class ScrapedModelMappings
     {
@@ -27,8 +27,8 @@ namespace ePriTrackerBackend.Models.Mappings
             {
                 ProductId = scraped.ExternalId,
                 ProductName = scraped.Name ?? "Unknown product",
-                Desc = scraped.Description ?? "", // vd flash sale CellphoneS: "Đã bán 1/10 suất"
-                InitialPrice = scraped.OriginalPrice ?? price, // Không có giá gốc → coi như không giảm
+                Desc = scraped.Description ?? "", // e.g. CellphoneS flash sale: "Đã bán 1/10 suất"
+                InitialPrice = scraped.OriginalPrice ?? price, // No original price → treated as not discounted
                 LatestPrice = price,
                 ImageURL = scraped.ImageUrl ?? "",
                 ProductLink = scraped.Url ?? "",

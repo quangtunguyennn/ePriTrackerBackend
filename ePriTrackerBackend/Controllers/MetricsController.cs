@@ -6,12 +6,12 @@ using Microsoft.AspNetCore.Mvc;
 namespace ePriTrackerBackend.Controllers
 {
     [ApiController]
-    [Route("api/admin/metrics")] // Đường dẫn API
+    [Route("api/admin/metrics")] // API route
     public class MetricsController : ControllerBase
     {
         private readonly IScraperMetricsReader _metrics;
 
-        // Tiêm IScraperMetricsReader vào Controller (chỉ cần quyền đọc số liệu)
+        // Inject IScraperMetricsReader into the controller (read access to the figures is enough)
         public MetricsController(IScraperMetricsReader metrics)
         {
             _metrics = metrics;
@@ -22,7 +22,7 @@ namespace ePriTrackerBackend.Controllers
         [Authorize(Roles = "Admin")]
         public IActionResult GetScraperMetrics()
         {
-            // Trả về thẳng file JSON số liệu đẹp mắt
+            // Return the metrics JSON as is
             return Ok(_metrics.GetMetrics());
         }
     }

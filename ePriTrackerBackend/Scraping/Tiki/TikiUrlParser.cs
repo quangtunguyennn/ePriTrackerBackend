@@ -4,7 +4,7 @@ using System.Web;
 namespace ePriTrackerBackend.Scraping.Tiki
 {
     /// <summary>
-    /// Mọi quy tắc về link Tiki gom tại một chỗ (trước đây rải ở ProductRepository, PriceCrawlerService,
+    /// Every rule about Tiki links in one place (previously spread across ProductRepository, PriceCrawlerService,
     /// SuggestionCrawlService, EventRepository).
     /// </summary>
     public static class TikiUrlParser
@@ -14,7 +14,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
 
         private static readonly Regex ProductIdRegex = new Regex(@"-p(\d+)\.html", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-        /// <summary>Host là tiki.vn hoặc tên miền con. Chấp nhận cả link thiếu "https://".</summary>
+        /// <summary>Host is tiki.vn or a subdomain. Links without "https://" are accepted too.</summary>
         public static bool IsTikiUrl(string url)
         {
             if (!TryParseAbsolute(url, out var uri)) return false;
@@ -23,7 +23,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
                 || host.EndsWith(".tiki.vn", StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>Lấy ID sản phẩm từ đoạn "-p123.html" (không phân biệt hoa thường).</summary>
+        /// <summary>Gets the product ID from the "-p123.html" part (case-insensitive).</summary>
         public static bool TryGetProductId(string url, out string productId)
         {
             var match = string.IsNullOrEmpty(url) ? Match.Empty : ProductIdRegex.Match(url);
@@ -31,14 +31,14 @@ namespace ePriTrackerBackend.Scraping.Tiki
             return match.Success;
         }
 
-        /// <summary>Dạng link chuẩn lưu trong DB: https://tiki.vn/product-p{id}.html</summary>
+        /// <summary>Canonical link stored in the database: https://tiki.vn/product-p{id}.html</summary>
         public static string NormalizeProductUrl(string productId) => $"{BaseUrl}/product-p{productId}.html";
 
         /// <summary>
-        /// Đường dẫn API chi tiết sản phẩm. Giữ tham số spid (mã người bán) nếu link có,
-        /// vì cùng một sản phẩm mỗi người bán có giá khác nhau.
+        /// Product detail API path. Keeps the spid parameter (seller ID) when present,
+        /// because the same product has a different price per seller.
         /// </summary>
-        /// <exception cref="ArgumentException">Link không chứa ID sản phẩm.</exception>
+        /// <exception cref="ArgumentException">The link does not contain a product ID.</exception>
         public static string BuildProductApiPath(string productUrl)
         {
             if (!TryGetProductId(productUrl, out var productId))
@@ -56,7 +56,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
         public static string BuildSearchApiPath(string keyword, int limit)
             => $"/api/v2/products?limit={limit}&q={Uri.EscapeDataString(keyword)}";
 
-        /// <summary>Đổi url_path trong JSON của Tiki thành link đầy đủ. Giữ nguyên nếu đã là link tuyệt đối.</summary>
+        /// <summary>Turns Tiki's url_path into a full link. Absolute links are returned unchanged.</summary>
         public static string ToAbsoluteUrl(string urlPath)
         {
             if (string.IsNullOrWhiteSpace(urlPath)) return string.Empty;
@@ -65,7 +65,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
         }
 
         /// <summary>
-        /// Dựng tiêu đề sự kiện từ link banner: ".../fonterra-chinh-hang?x=1" → "Fonterra Chinh Hang".
+        /// Builds an event title from the banner link: ".../fonterra-chinh-hang?x=1" → "Fonterra Chinh Hang".
         /// </summary>
         public static string FormatEventTitle(string rawUrl)
         {
@@ -73,11 +73,11 @@ namespace ePriTrackerBackend.Scraping.Tiki
 
             try
             {
-                // Lấy phần đuôi cùng của URL (vd: fonterra-chinh-hang)
+                // Last segment of the URL (e.g. fonterra-chinh-hang)
                 string slug = rawUrl.Split('/').LastOrDefault()?.Split('?').FirstOrDefault();
                 if (string.IsNullOrEmpty(slug)) return DefaultEventTitle;
 
-                // Tách các dấu gạch ngang và viết hoa chữ cái đầu tiên của mỗi từ
+                // Split on dashes and capitalize the first letter of each word
                 var words = slug.Split('-')
                     .Where(w => !string.IsNullOrEmpty(w))
                     .Select(w => char.ToUpper(w[0]) + w.Substring(1));
@@ -96,7 +96,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
             if (string.IsNullOrWhiteSpace(url)) return false;
 
             string candidate = url.Trim();
-            if (!candidate.Contains("://")) candidate = "https://" + candidate; // người dùng dán "tiki.vn/..." không có scheme
+            if (!candidate.Contains("://")) candidate = "https://" + candidate; // users paste "tiki.vn/..." without a scheme
 
             return Uri.TryCreate(candidate, UriKind.Absolute, out uri)
                 && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);

@@ -4,16 +4,16 @@ using System.Text.Json;
 namespace ePriTrackerBackend.Scraping.CellphoneS
 {
     /// <summary>
-    /// Đọc JSON trả về từ GraphQL của CellphoneS. Hàm thuần (không gọi mạng) để kiểm thử bằng dữ liệu mẫu.
-    /// Thiếu trường / sai kiểu → bỏ qua phần tử đó, không ném lỗi; phản hồi có "errors" → ném lỗi.
+    /// Parses JSON returned by the CellphoneS GraphQL API. Pure functions (no network) so they can be tested with sample data.
+    /// Missing fields / wrong types → that item is skipped, no exception; a response with "errors" → throws.
     /// </summary>
     public static class CellphoneSApiParser
     {
         public const string SiteUrl = "https://cellphones.com.vn/";
         private const string ImageBaseUrl = "https://cdn2.cellphones.com.vn/358x/media/catalog/product";
 
-        /// <summary>Lấy "data" của phản hồi GraphQL.</summary>
-        /// <exception cref="InvalidOperationException">Phản hồi có lỗi GraphQL hoặc không có "data".</exception>
+        /// <summary>Gets "data" from a GraphQL response.</summary>
+        /// <exception cref="InvalidOperationException">The response has GraphQL errors or no "data".</exception>
         public static JsonElement Data(JsonElement root)
         {
             if (root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0)
@@ -48,7 +48,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                 .ToList();
         }
 
-        /// <summary>products[] { general { ... } filterable { ... } } của API danh mục.</summary>
+        /// <summary>products[] { general { ... } filterable { ... } } of the category API.</summary>
         public static IReadOnlyList<CellphoneSApiProduct> ParseCatalogProducts(JsonElement root)
         {
             var data = Data(root);
@@ -80,8 +80,8 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         }
 
         /// <summary>
-        /// dynamic_config(key: "config_hotsale_flashsale").value_json.flashSaleHome.web[].groupUd – các nhóm flash sale đang bày trên trang chủ.
-        /// value_json có thể là object hoặc chuỗi JSON.
+        /// dynamic_config(key: "config_hotsale_flashsale").value_json.flashSaleHome.web[].groupUd – flash sale groups shown on the home page.
+        /// value_json may be an object or a JSON string.
         /// </summary>
         public static IReadOnlyList<string> ParseHomeFlashSaleGroupUds(JsonElement root)
         {
@@ -103,7 +103,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                     || !value.TryGetProperty("flashSaleHome", out var home) || home.ValueKind != JsonValueKind.Object)
                     return Array.Empty<string>();
 
-                // Ưu tiên cấu hình bản web, thiếu thì dùng bản app
+                // Prefer the web configuration, fall back to the app one
                 foreach (var channel in new[] { "web", "app" })
                 {
                     if (!home.TryGetProperty(channel, out var list) || list.ValueKind != JsonValueKind.Array) continue;
@@ -124,9 +124,9 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         }
 
         /// <summary>
-        /// Các nhóm hot sale trên trang chủ từ cùng cấu hình config_hotsale_flashsale: mỗi khoá tab (theo tab_order, bỏ flash sale)
-        /// có isActive + listGroup { "1": { groupTitle, groupUd } }. Tên = tên tab (title_if_has_fs), kèm tên nhóm nếu khác
-        /// (vd "HOT SALE CUỐI TUẦN – Phụ kiện, PC"; tab chỉ một nhóm cùng tên → "BẮT NHỊP SĂN DEAL").
+        /// Hot sale groups on the home page from the same config_hotsale_flashsale: every tab key (by tab_order, flash sale excluded)
+        /// has isActive + listGroup { "1": { groupTitle, groupUd } }. Name = tab name (title_if_has_fs), plus the group name when different
+        /// (e.g. "HOT SALE CUỐI TUẦN – Phụ kiện, PC"; a tab with one group of the same name → "BẮT NHỊP SĂN DEAL").
         /// </summary>
         public static IReadOnlyList<CellphoneSHotSaleGroupRef> ParseHomeHotSaleGroups(JsonElement root)
         {
@@ -193,7 +193,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             };
         }
 
-        // value_json của dynamic_config có thể là chuỗi JSON hoặc object; trả document cần Dispose (nếu đã parse chuỗi)
+        // dynamic_config value_json may be a JSON string or an object; the returned document must be disposed (when a string was parsed)
         private static JsonDocument ReadConfigValue(JsonElement root, out JsonElement value)
         {
             value = default;
@@ -278,7 +278,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             return result;
         }
 
-        /// <summary>url_info(request_path) { product_id type }. Không phải trang sản phẩm → null.</summary>
+        /// <summary>url_info(request_path) { product_id type }. Not a product page → null.</summary>
         public static long? ParseUrlInfoProductId(JsonElement root)
         {
             var data = Data(root);
@@ -292,7 +292,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         public static string ProductUrl(string urlPath)
             => string.IsNullOrWhiteSpace(urlPath) ? null : SiteUrl + urlPath.Trim().TrimStart('/');
 
-        /// <summary>Ảnh trong API là đường dẫn tương đối dưới media/catalog/product.</summary>
+        /// <summary>API images are relative paths under media/catalog/product.</summary>
         public static string ImageUrl(string thumbnail)
         {
             if (string.IsNullOrWhiteSpace(thumbnail)) return null;

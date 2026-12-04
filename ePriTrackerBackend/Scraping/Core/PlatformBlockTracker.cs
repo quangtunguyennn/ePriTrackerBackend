@@ -1,14 +1,14 @@
 namespace ePriTrackerBackend.Scraping.Core
 {
-    /// <summary>Trạng thái chặn của một sàn (trang Admin hiển thị).</summary>
+    /// <summary>Blocking state of one platform (shown on the Admin page).</summary>
     public sealed class PlatformBlockStatus
     {
         public string Platform { get; init; }
 
-        /// <summary>Số lần liên tiếp sàn trả 403/429 (thành công một lần → về 0).</summary>
+        /// <summary>Consecutive 403/429 responses from the platform (reset to 0 by one success).</summary>
         public int ConsecutiveBlocks { get; init; }
 
-        /// <summary>Đang tạm dừng cào tới thời điểm này; null = không tạm dừng.</summary>
+        /// <summary>Crawling is paused until this time; null = not paused.</summary>
         public DateTimeOffset? PausedUntil { get; init; }
 
         public DateTimeOffset? LastBlockedAt { get; init; }
@@ -16,28 +16,28 @@ namespace ePriTrackerBackend.Scraping.Core
     }
 
     /// <summary>
-    /// Theo dõi sàn đang chặn request tự động (403/429) để job giá ngừng gửi request vô ích – gửi tiếp chỉ làm lệnh chặn kéo dài
-    /// và dễ bị chặn hẳn IP. Áp dụng chung mọi sàn, theo tên sàn (IPlatformScraper.Platform).
+    /// Tracks platforms that block automated requests (403/429) so the price job stops sending useless requests – continuing only
+    /// extends the block and risks a permanent IP ban. Applies to every platform, keyed by name (IPlatformScraper.Platform).
     /// </summary>
     public interface IPlatformBlockTracker
     {
-        /// <summary>Sàn đang tạm dừng cào (chưa tới <paramref name="pausedUntil"/>).</summary>
+        /// <summary>Whether crawling of this platform is paused (until <paramref name="pausedUntil"/>).</summary>
         bool IsPaused(string platform, out DateTimeOffset pausedUntil);
 
-        /// <summary>Ghi một lần bị chặn. Trả true nếu lần này bắt đầu một đợt tạm dừng.</summary>
+        /// <summary>Records one block. Returns true when this block starts a pause.</summary>
         bool RecordBlocked(string platform, string error);
 
-        /// <summary>Sàn trả lời bình thường (kể cả 404) → hết bị chặn, đếm lại từ đầu.</summary>
+        /// <summary>The platform answered normally (404 included) → no longer blocked, counting restarts.</summary>
         void RecordSuccess(string platform);
 
-        /// <summary>Trạng thái hiện tại; null nếu sàn không có lần bị chặn nào gần đây.</summary>
+        /// <summary>Current state; null when the platform has not blocked us recently.</summary>
         PlatformBlockStatus GetStatus(string platform);
     }
 
     /// <summary>
-    /// Quy tắc: <see cref="BlocksToPause"/> lần 403/429 liên tiếp → tạm dừng <see cref="FirstPause"/>. Hết hạn thì job chỉ thử lại
-    /// (một request); vẫn bị chặn → tạm dừng tiếp, mỗi đợt gấp đôi, tối đa <see cref="MaxPause"/>. Thành công một lần → bình thường.
-    /// Lưu trong bộ nhớ (singleton): khởi động lại máy chủ thì thử lại từ đầu.
+    /// Rule: <see cref="BlocksToPause"/> consecutive 403/429 → pause for <see cref="FirstPause"/>. When it expires the job retries once
+    /// (one request); still blocked → pause again, doubling each time up to <see cref="MaxPause"/>. One success → back to normal.
+    /// Kept in memory (singleton): restarting the server starts over.
     /// </summary>
     public sealed class PlatformBlockTracker : IPlatformBlockTracker
     {
@@ -89,7 +89,7 @@ namespace ePriTrackerBackend.Scraping.Core
                 state.LastBlockedAt = now;
                 state.LastError = error;
 
-                // Đang tạm dừng (vd các request song song cùng nhóm cũng bị chặn) → không kéo dài thêm
+                // already paused (e.g. parallel requests in the same chunk were blocked too) → do not extend
                 if (state.PausedUntil > now) return false;
                 if (state.ConsecutiveBlocks < BlocksToPause) return false;
 

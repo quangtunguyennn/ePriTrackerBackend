@@ -4,20 +4,20 @@ using ePriTrackerBackend.Scraping.Abstractions;
 namespace ePriTrackerBackend.Tests.Helpers
 {
     /// <summary>
-    /// Sàn giả "fake.vn" cho test service: link dạng https://fake.vn/abc-p123.html, không gọi mạng.
+    /// Fake platform "fake.vn" for service tests: links like https://fake.vn/abc-p123.html, no network calls.
     /// </summary>
     internal sealed class FakePlatformScraper : ISearchablePlatformScraper
     {
         private static readonly Regex IdRegex = new(@"-p(\d+)\.html");
 
-        /// <summary>Sản phẩm theo link đã chuẩn hoá. Link không có trong đây → GetProductAsync ném lỗi (như bị chặn).</summary>
+        /// <summary>Products by canonical link. A link missing here → GetProductAsync throws (as if blocked).</summary>
         public Dictionary<string, ScrapedProduct> Products { get; } = new();
         public List<string> RequestedUrls { get; } = new();
 
-        /// <summary>Link (đã chuẩn hoá) mà sàn trả 404 – sản phẩm đã bị gỡ.</summary>
+        /// <summary>Canonical links for which the platform returns 404 – the product was removed.</summary>
         public HashSet<string> NotFoundUrls { get; } = new();
 
-        /// <summary>true: mọi trang sản phẩm trả 403 (sàn chặn request tự động).</summary>
+        /// <summary>true: every product page returns 403 (the platform blocks automated requests).</summary>
         public bool BlockAll { get; set; }
 
         public static string Normalized(string id) => $"https://fake.vn/product-p{id}.html";
@@ -71,13 +71,13 @@ namespace ePriTrackerBackend.Tests.Helpers
 
         public List<ScrapedEvent> CurrentEvents { get; } = new();
 
-        /// <summary>Sản phẩm theo link sự kiện. Link có trong <see cref="FailingUrls"/> → ném lỗi.</summary>
+        /// <summary>Products by event link. A link in <see cref="FailingUrls"/> → throws.</summary>
         public Dictionary<string, List<ScrapedProduct>> ProductsByEventUrl { get; } = new();
         public HashSet<string> FailingUrls { get; } = new();
         public int ProductCalls => _productCalls;
         private int _productCalls;
 
-        /// <summary>Cào chậm: lượt cào chờ Task này xong mới trả kết quả (giả lập trang sự kiện treo lâu).</summary>
+        /// <summary>Slow scraping: the scrape waits for this Task before returning (simulates an event page that hangs).</summary>
         public Task? Gate { get; set; }
 
         public Task<IReadOnlyList<ScrapedEvent>> GetCurrentEventsAsync(CancellationToken cancellationToken = default)

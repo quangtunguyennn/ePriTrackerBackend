@@ -2,12 +2,12 @@ using ePriTrackerBackend.Scraping.CellphoneS;
 
 namespace ePriTrackerBackend.Tests.Helpers
 {
-    /// <summary>API CellphoneS giả: dữ liệu cấu hình sẵn, ghi lại các lần gọi; <see cref="Failure"/> → mọi hàm ném lỗi.</summary>
+    /// <summary>Fake CellphoneS API: preset data, records calls; <see cref="Failure"/> → every method throws.</summary>
     internal sealed class FakeCellphoneSApi : ICellphoneSApi
     {
         public Exception? Failure { get; set; }
 
-        /// <summary>Kết quả tìm theo đúng câu tìm; câu khác → rỗng.</summary>
+        /// <summary>Results for the exact search term; other terms → empty.</summary>
         public Dictionary<string, List<CellphoneSApiProduct>> SearchResults { get; } = new();
         public List<string> SearchedTerms { get; } = new();
 
@@ -17,7 +17,7 @@ namespace ePriTrackerBackend.Tests.Helpers
 
         public Dictionary<long, CellphoneSApiProduct> Catalog { get; } = new();
         public List<IReadOnlyCollection<long>> CatalogRequests { get; } = new();
-        /// <summary>Lô chứa mã này → ném lỗi (mô phỏng một lô hỏng).</summary>
+        /// <summary>A batch containing this ID → throws (simulates a broken batch).</summary>
         public HashSet<long> FailingCatalogIds { get; } = new();
 
         public Dictionary<string, long> IdsByUrl { get; } = new();
@@ -51,7 +51,7 @@ namespace ePriTrackerBackend.Tests.Helpers
         public List<CellphoneSHotSaleGroupRef> HotSaleGroups { get; } = new();
         public Dictionary<string, CellphoneSSaleOffGroup> SaleOffGroups { get; } = new();
 
-        /// <summary>Chỉ API hot sale lỗi (flash sale vẫn chạy).</summary>
+        /// <summary>Only the hot sale API fails (flash sales still work).</summary>
         public Exception? HotSaleFailure { get; set; }
 
         public Task<IReadOnlyList<CellphoneSHotSaleGroupRef>> GetHomeHotSaleGroupsAsync(CancellationToken cancellationToken = default)

@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 
 namespace ePriTrackerBackend.Tests
 {
-    /// <summary>Câu "message" trả cho FE được dịch theo ngôn ngữ request (khoá = câu tiếng Anh, bản dịch trong Resources/*.resx thật).</summary>
+    /// <summary>The "message" returned to the FE is translated into the request language (key = English sentence, translations in the real Resources/*.resx).</summary>
     public class MessageLocalizationTests
     {
         private static readonly IStringLocalizer Localizer =
@@ -39,7 +39,7 @@ namespace ePriTrackerBackend.Tests
         [Fact]
         public void CompoundMessage_TranslatedPerSentence_WithNumberTemplate()
         {
-            // EventController ghép: câu kết quả + ghi chú số sản phẩm
+            // EventController combines: result sentence + product count note
             string result = WithUiCulture("vi", () => MessageTranslator.Translate(Localizer, "Event published successfully! (5 products)"));
             Assert.Equal("Đã đăng sự kiện thành công! (5 sản phẩm)", result);
 

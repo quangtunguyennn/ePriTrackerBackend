@@ -3,7 +3,7 @@ using ePriTrackerBackend.Scraping.CellphoneS;
 namespace ePriTrackerBackend.Tests.Scraping
 {
     /// <summary>
-    /// HTML mẫu rút gọn từ trang chủ CellphoneS đã render (khảo sát 21/10/2026, bỏ class Tailwind).
+    /// Sample HTML trimmed from the rendered CellphoneS home page (surveyed 21/10/2026, Tailwind classes removed).
     /// </summary>
     public class CellphoneSHomeEventParserTests
     {
@@ -67,9 +67,9 @@ namespace ePriTrackerBackend.Tests.Scraping
         }
 
         [Theory]
-        [InlineData(2026, 10, 21, 19, 59)] // trước giờ mở
-        [InlineData(2026, 10, 21, 22, 0)]  // vừa hết khung
-        [InlineData(2026, 10, 22, 20, 30)] // ngày khác
+        [InlineData(2026, 10, 21, 19, 59)] // before the slot opens
+        [InlineData(2026, 10, 21, 22, 0)]  // slot just ended
+        [InlineData(2026, 10, 22, 20, 30)] // another day
         public void FlashSale_NoActiveSlot_NotReturned(int y, int mo, int d, int h, int mi)
         {
             var events = CellphoneSHomeEventParser.Parse(Page(Flash("20-22h 20/10", "20-22h 21/10") + Deal), new DateTimeOffset(y, mo, d, h, mi, 0, Vn));
@@ -91,14 +91,14 @@ namespace ePriTrackerBackend.Tests.Scraping
         {
             var events = CellphoneSHomeEventParser.Parse(Page(Flash("20-22h 21/10") + Deal), During);
 
-            var deal = events.Single(e => e.Title == "DEAL SỐC MỖI NGÀY"); // không phải "Deal sốc đến 50%" ở menu
+            var deal = events.Single(e => e.Title == "DEAL SỐC MỖI NGÀY"); // not the menu item "Deal sốc đến 50%"
             Assert.Equal("https://cellphones.com.vn/#deal-soc-moi-ngay", deal.Url);
             Assert.Null(deal.EndsAt);
             Assert.Equal(4, deal.Products.Count);
 
             var g502 = deal.Products.Single(p => p.ExternalId == "chuot-choi-game-co-day-logitech-g502-hero");
             Assert.Equal("Chuột Gaming Logitech G502 Hero", g502.Name);
-            Assert.Equal(920000m, g502.Price);          // không lấy "Smember giảm đến 14.000đ"
+            Assert.Equal(920000m, g502.Price);          // does not take "Smember giảm đến 14.000đ"
             Assert.Equal(1390000m, g502.OriginalPrice);
             Assert.Null(g502.Description);
             Assert.Equal(8150000m, deal.Products.Single(p => p.ExternalId == "combo-camera-hanh-dong-dji-action-4").Price);
@@ -107,7 +107,7 @@ namespace ePriTrackerBackend.Tests.Scraping
         [Fact]
         public void PlaceholderImage_IsTreatedAsMissing()
         {
-            // Ảnh tải lỗi → CellphoneS đổi src sang ảnh giữ chỗ (khảo sát 22/10/2026)
+            // Image failed to load → CellphoneS switches src to a placeholder image (surveyed 22/10/2026)
             string placeholder = "https://cdn2.cellphones.com.vn/insecure/rs:fill:300:300/q:70/plain/https://cellphones.com.vn/media/wysiwyg/placehoder.png";
             string deal = Deal.Replace("https://cdn2.cellphones.com.vn/apple-earpods-lightning.png", placeholder);
 

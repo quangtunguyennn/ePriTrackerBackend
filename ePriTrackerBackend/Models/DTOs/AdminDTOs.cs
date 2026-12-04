@@ -2,23 +2,23 @@ using ePriTrackerBackend.Scraping.Abstractions;
 
 namespace ePriTrackerBackend.Models.DTOs
 {
-    /// <summary>GET /api/admin/monitoring – tình trạng cào dữ liệu.</summary>
+    /// <summary>GET /api/admin/monitoring – scraping health.</summary>
     public class AdminMonitoringDTO
     {
         public DateTimeOffset GeneratedAt { get; set; }
 
-        /// <summary>Số liệu theo sàn tính từ thời điểm này (server khởi động) – lưu trong bộ nhớ.</summary>
+        /// <summary>Per-platform figures counted from this moment (server start) – kept in memory.</summary>
         public DateTimeOffset MetricsSince { get; set; }
 
         public List<PlatformMonitoringDTO> Platforms { get; set; } = new();
 
-        /// <summary>Hybrid Scraping: số request xong bằng HttpClient / phải dùng Playwright / thất bại (cùng số với /api/admin/metrics/scraper).</summary>
+        /// <summary>Hybrid scraping: requests completed by HttpClient / needing Playwright / failed (same figures as /api/admin/metrics/scraper).</summary>
         public FetchStrategySummary FetchStrategies { get; set; }
 
         public List<RecurringJobStatusDTO> Jobs { get; set; } = new();
         public JobCountsDTO JobCounts { get; set; }
 
-        /// <summary>Không đọc được trạng thái job (vd Hangfire chưa sẵn sàng) – các phần khác vẫn trả bình thường.</summary>
+        /// <summary>Job status could not be read (e.g. Hangfire not ready) – other sections are still returned normally.</summary>
         public string JobsError { get; set; }
 
         public List<ScrapeErrorEntry> RecentErrors { get; set; } = new();
@@ -28,24 +28,24 @@ namespace ePriTrackerBackend.Models.DTOs
     {
         public string Platform { get; set; }
 
-        /// <summary>Sản phẩm đang có người theo dõi.</summary>
+        /// <summary>Products that someone is tracking.</summary>
         public int TrackedProducts { get; set; }
 
-        /// <summary>Đã tới lịch cào (NextCrawlAt) quá lâu mà chưa được cào.</summary>
+        /// <summary>Past their crawl time (NextCrawlAt) for too long without being crawled.</summary>
         public int OverdueProducts { get; set; }
 
-        /// <summary>Lâu không cào được (lần lấy dữ liệu thành công gần nhất quá 2 ngày) – giá đứng yên không tính.</summary>
+        /// <summary>Not scraped successfully for a long time (last successful fetch more than 2 days ago) – an unchanged price does not count.</summary>
         public int StaleProducts { get; set; }
 
         public int OutOfStockProducts { get; set; }
 
-        /// <summary>Sàn đã gỡ (ngưng cào) – không tính vào quá hạn / lâu không cập nhật.</summary>
+        /// <summary>Removed by the platform (crawling stopped) – not counted as overdue / stale.</summary>
         public int DelistedProducts { get; set; }
 
-        /// <summary>Job giá đang tạm dừng cào sàn này tới thời điểm này vì sàn chặn (403/429 liên tục); null = bình thường.</summary>
+        /// <summary>The price job pauses this platform until this time because it is blocking (repeated 403/429); null = normal.</summary>
         public DateTimeOffset? PausedUntil { get; set; }
 
-        /// <summary>Số lần liên tiếp sàn trả 403/429 gần đây (0 = không bị chặn).</summary>
+        /// <summary>Recent consecutive 403/429 responses from the platform (0 = not blocked).</summary>
         public int ConsecutiveBlocks { get; set; }
 
         public List<PlatformOperationStats> Operations { get; set; } = new();
@@ -57,7 +57,7 @@ namespace ePriTrackerBackend.Models.DTOs
         public string Cron { get; set; }
         public DateTimeOffset? LastExecution { get; set; }
 
-        /// <summary>Trạng thái lần chạy gần nhất của Hangfire: Succeeded / Failed / Processing / …</summary>
+        /// <summary>Status of the latest Hangfire run: Succeeded / Failed / Processing / …</summary>
         public string LastState { get; set; }
 
         public DateTimeOffset? NextExecution { get; set; }
@@ -73,20 +73,20 @@ namespace ePriTrackerBackend.Models.DTOs
         public long Scheduled { get; set; }
     }
 
-    /// <summary>GET /api/admin/stats – tình hình sử dụng hệ thống.</summary>
+    /// <summary>GET /api/admin/stats – system usage.</summary>
     public class AdminStatsDTO
     {
         public DateTimeOffset GeneratedAt { get; set; }
         public int TotalUsers { get; set; }
         public int NewUsersLast7Days { get; set; }
 
-        /// <summary>Sản phẩm đang có ít nhất một người theo dõi.</summary>
+        /// <summary>Products tracked by at least one user.</summary>
         public int TrackedProducts { get; set; }
 
-        /// <summary>Mọi sản phẩm trong DB (kể cả không còn ai theo dõi).</summary>
+        /// <summary>Every product in the DB (including ones nobody tracks any more).</summary>
         public int TotalProducts { get; set; }
 
-        /// <summary>Tổng lượt theo dõi (một người theo dõi một sản phẩm = 1).</summary>
+        /// <summary>Total tracking entries (one user tracking one product = 1).</summary>
         public int TrackingEntries { get; set; }
 
         public int OutOfStockProducts { get; set; }
@@ -95,7 +95,7 @@ namespace ePriTrackerBackend.Models.DTOs
 
         public List<PlatformCountDTO> ProductsByPlatform { get; set; } = new();
 
-        /// <summary><see cref="AdminStatsDays"/> ngày gần nhất theo giờ VN, cũ trước.</summary>
+        /// <summary>The last <see cref="AdminStatsDays"/> days in Vietnam time, oldest first.</summary>
         public List<DailyStatsDTO> Daily { get; set; } = new();
 
         public List<TopProductDTO> TopTracked { get; set; } = new();
@@ -112,7 +112,7 @@ namespace ePriTrackerBackend.Models.DTOs
 
     public class DailyStatsDTO
     {
-        /// <summary>yyyy-MM-dd (giờ VN).</summary>
+        /// <summary>yyyy-MM-dd (Vietnam time).</summary>
         public string Date { get; set; }
         public int NewProducts { get; set; }
         public int NewUsers { get; set; }
@@ -129,12 +129,12 @@ namespace ePriTrackerBackend.Models.DTOs
         public int Trackers { get; set; }
         public decimal? LatestPrice { get; set; }
 
-        /// <summary>Chỉ có ở danh sách giảm giá: giá 7 ngày trước và % giảm.</summary>
+        /// <summary>Only in the price drop list: the price 7 days ago and the drop percentage.</summary>
         public decimal? OldPrice { get; set; }
         public double? DropPercent { get; set; }
     }
 
-    /// <summary>GET /api/admin/events/auto – một sàn tự đăng sự kiện.</summary>
+    /// <summary>GET /api/admin/events/auto – one auto-publishing platform.</summary>
     public class AutoEventPlatformDTO
     {
         public string Platform { get; set; }
@@ -155,7 +155,7 @@ namespace ePriTrackerBackend.Models.DTOs
         public bool IsHiddenByAdmin { get; set; }
         public DateTime CreatedAt { get; set; }
 
-        /// <summary>Số sản phẩm trong cache (null = cache đã hết hạn / server vừa khởi động).</summary>
+        /// <summary>Number of cached products (null = cache expired / server just started).</summary>
         public int? ProductCount { get; set; }
     }
 }

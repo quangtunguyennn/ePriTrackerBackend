@@ -22,13 +22,13 @@ namespace ePriTrackerBackend.Services.Auth
 
     public interface IAuthService
     {
-        /// <returns>null nếu sai email hoặc mật khẩu.</returns>
+        /// <returns>null if the email or password is wrong.</returns>
         Task<LoginResultDTO> LoginAsync(string email, string password);
 
-        /// <returns>false nếu email đã được dùng.</returns>
+        /// <returns>false if the email is already used.</returns>
         Task<bool> RegisterAsync(registerRequestDTO request);
 
-        /// <returns>null nếu không tìm thấy user.</returns>
+        /// <returns>null if the user was not found.</returns>
         Task<CurrentUserDTO> GetCurrentUserAsync(Guid userId);
 
         Task<CurrentUserUpdateResult> UpdateCurrentUserAsync(Guid userId, string firstName, string lastName);
@@ -61,7 +61,7 @@ namespace ePriTrackerBackend.Services.Auth
 
             if (check == PasswordCheckResult.SuccessRehashNeeded)
             {
-                // Tài khoản cũ còn lưu plain text (hoặc hash đời cũ) → hash lại và lưu (migrate dần)
+                // Old account still stored as plain text (or an old hash) → re-hash and save (gradual migration)
                 user.Password = _passwords.Hash(user, password);
                 await _unitOfWork.SaveChangesAsync();
             }
@@ -81,14 +81,14 @@ namespace ePriTrackerBackend.Services.Auth
             var defaultRole = await _users.FindRoleByNameAsync(Role.DefaultUserRoleName)
                 ?? throw new DefaultRoleUnavailableException();
 
-            // 1. Tạo User mới
+            // 1. Create the new user
             var newUser = new User()
             {
                 UserId = Guid.NewGuid(),
                 FirstName = request.FirstName,
                 LastName = request.LastName,
                 Email = request.Email.Trim(),
-                Password = string.Empty, // gán hash ngay bên dưới
+                Password = string.Empty, // the hash is set right below
                 IsActive = true,
                 CreatedAt = DateTime.Now,
                 EmailVerified = false
@@ -97,7 +97,7 @@ namespace ePriTrackerBackend.Services.Auth
 
             await _users.AddAsync(newUser);
 
-            // 2. Gán mặc định Role "User" cho tài khoản mới đăng ký
+            // 2. Give newly registered accounts the default "User" role
             await _users.AddUserRoleAsync(new UserRole()
             {
                 Id = Guid.NewGuid(),

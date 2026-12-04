@@ -8,31 +8,31 @@ using Microsoft.Extensions.Caching.Memory;
 namespace ePriTrackerBackend.Services.Events
 {
     /// <summary>
-    /// Đồng bộ sự kiện của các sàn TỰ ĐĂNG (<see cref="IAutoEventSource"/>, vd CellphoneS) – không qua Admin:
-    /// sự kiện đang chạy trên sàn → đăng ngay lên trang người dùng; hết hạn / biến mất khỏi sàn → xoá.
+    /// Syncs events of AUTO-PUBLISHING platforms (<see cref="IAutoEventSource"/>, e.g. CellphoneS) – not through the Admin:
+    /// events running on the platform → published to the user page right away; expired / gone from the platform → deleted.
     /// </summary>
     public interface IAutoEventSyncService
     {
-        /// <summary>Đồng bộ mọi sàn tự đăng (job Hangfire "sync-auto-events-job").</summary>
+        /// <summary>Syncs every auto-publishing platform (Hangfire job "sync-auto-events-job").</summary>
         Task SyncAllAsync(CancellationToken cancellationToken = default);
 
-        /// <returns>false nếu sàn không có nguồn tự đăng hoặc không đọc được trang (khi đó không xoá gì).</returns>
+        /// <returns>false if the platform has no auto source or the page could not be read (nothing is deleted in that case).</returns>
         Task<bool> SyncPlatformAsync(string platform, CancellationToken cancellationToken = default);
     }
 
     public class AutoEventSyncService : IAutoEventSyncService
     {
-        /// <summary>Sự kiện sàn không cho biết giờ kết thúc (vd "Deal sốc mỗi ngày") sống thêm chừng này sau mỗi lần thấy trên sàn.
-        /// Job ngừng chạy / sàn đổi giao diện → sự kiện tự hết hạn thay vì treo mãi.</summary>
+        /// <summary>Events whose end time the platform does not give (e.g. "Deal sốc mỗi ngày") live this long after each time they are seen.
+        /// If the job stops / the platform changes its layout → the event expires by itself instead of hanging forever.</summary>
         public static readonly TimeSpan RollingLifetime = TimeSpan.FromHours(6);
 
-        /// <summary>Ít hơn chừng này sản phẩm hợp lệ → nghi đọc sai trang, không đăng (giữ bản cũ nếu có).</summary>
+        /// <summary>Fewer valid products than this → probably a misread page, not published (the old version is kept if any).</summary>
         public const int MinProducts = 4;
 
-        /// <summary>Số ảnh sản phẩm ghép thành ảnh đại diện (lưới 2×2).</summary>
+        /// <summary>Number of product images combined into the cover image (2×2 grid).</summary>
         public const int PreviewImageCount = 4;
 
-        // Job Hangfire và lượt đồng bộ "lười" (server vừa khởi động) có thể chạy cùng lúc → tránh thêm trùng sự kiện
+        // The Hangfire job and a "lazy" sync (server just started) can run at the same time → avoid adding duplicate events
         private static readonly SemaphoreSlim SyncLock = new(1, 1);
 
         private readonly IEnumerable<IAutoEventSource> _sources;
@@ -93,8 +93,8 @@ namespace ePriTrackerBackend.Services.Events
                 }
                 catch (Exception ex)
                 {
-                    // Lỗi mạng / trang đổi giao diện → giữ nguyên DB; sự kiện cũ vẫn tự hết hạn theo EndsAt
-                    _logger.LogWarning(ex, "⚠️ Không đọc được sự kiện {Platform}, giữ nguyên dữ liệu cũ.", source.Platform);
+                    // Network error / page layout changed → keep the DB as is; old events still expire by EndsAt
+                    _logger.LogWarning(ex, "⚠️ Could not read {Platform} events, keeping the old data.", source.Platform);
                     _metrics.Record(new ScrapeRecord
                     {
                         Platform = source.Platform, Operation = ScrapeOperations.Events, Success = false,
@@ -138,8 +138,8 @@ namespace ePriTrackerBackend.Services.Events
                 var endsAt = scraped.EndsAt ?? now + RollingLifetime;
                 if (string.IsNullOrWhiteSpace(scraped.Title) || products.Count < MinProducts || endsAt <= now)
                 {
-                    // Dữ liệu đáng ngờ → không đăng; bản đã đăng trước đó (nếu có) được giữ đến khi hết hạn
-                    _logger.LogWarning("Bỏ qua sự kiện {Platform} \"{Title}\": {Count} sản phẩm hợp lệ, hết hạn lúc {EndsAt}.",
+                    // Suspicious data → not published; a previously published version (if any) is kept until it expires
+                    _logger.LogWarning("Skipping {Platform} event \"{Title}\": {Count} valid products, expires at {EndsAt}.",
                         platform, scraped.Title, products.Count, endsAt);
                     continue;
                 }
@@ -160,7 +160,7 @@ namespace ePriTrackerBackend.Services.Events
 
                 evt.Title = scraped.Title.Trim();
                 evt.ImageUrl = !string.IsNullOrWhiteSpace(scraped.ImageUrl) ? scraped.ImageUrl : products[0].ImageUrl ?? "";
-                // Không có banner riêng → FE ghép ảnh vài sản phẩm đầu tiên cho biết sự kiện bán gì; có banner (GearVN) → dùng banner
+                // No banner of its own → the FE combines the first few product images to show what the event sells; has a banner (GearVN) → use the banner
                 evt.PreviewImageUrls = scraped.ImageIsBanner && !string.IsNullOrWhiteSpace(scraped.ImageUrl)
                     ? null
                     : products
@@ -171,15 +171,15 @@ namespace ePriTrackerBackend.Services.Events
                         .ToList();
                 evt.EndsAt = endsAt;
                 evt.EndsAtIsExact = scraped.EndsAt != null;
-                evt.IsPublished = !evt.IsHiddenByAdmin; // Admin đã ẩn → giữ ẩn qua các lượt đồng bộ
+                evt.IsPublished = !evt.IsHiddenByAdmin; // hidden by the Admin → stays hidden across sync runs
 
                 toCache.Add((evt.EventId, products.Select(p => p.ToLiveEventProductDto()).ToList(), endsAt));
                 if (evt.IsPublished) published++;
             }
 
-            // Xoá hẳn: đã hết giờ, hoặc sự kiện có giờ chính xác (flash sale) mà sàn không còn trả về.
-            // Sự kiện hạn cuốn chiếu không thấy trong lượt này thì để tự hết hạn: nguồn của chúng có thể đọc thưa hơn
-            // (vd deal CellphoneS đọc từ trang chủ 2 giờ/lần) – thiếu một lượt không có nghĩa là đã kết thúc.
+            // Delete for good: expired, or an event with an exact end time (flash sale) that the platform no longer returns.
+            // Rolling-deadline events missing from this run are left to expire: their source may be read less often
+            // (e.g. CellphoneS deals read from the home page every 2 hours) – missing one run does not mean it ended.
             var removed = stored.Where(e => (e.EndsAt != null && e.EndsAt <= now)
                                          || (e.EndsAtIsExact && !seenLinks.Contains(e.EventLink))).ToList();
             if (removed.Count > 0) _events.RemoveRange(removed);
@@ -193,12 +193,12 @@ namespace ePriTrackerBackend.Services.Events
                     new MemoryCacheEntryOptions().SetAbsoluteExpiration(endsAt));
             }
 
-            _logger.LogInformation("✅ Đồng bộ sự kiện {Platform}: {Published} sự kiện đang hiển thị, xoá {Removed} sự kiện.",
+            _logger.LogInformation("✅ {Platform} event sync: {Published} events visible, {Removed} events deleted.",
                 platform, published, removed.Count);
             return (published, removed.Count);
         }
 
-        // Giá hợp lệ, có link; giá gốc (nếu có) không được thấp hơn giá bán
+        // Valid price and link; the original price (if any) must not be lower than the selling price
         private static bool IsValidProduct(ScrapedProduct product)
             => product.Price > 0
                && !string.IsNullOrWhiteSpace(product.Url)

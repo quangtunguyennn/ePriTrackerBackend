@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ePriTrackerBackend.Repositories
 {
-    /// <summary>Một dòng sản phẩm rút gọn (chỉ các cột cần cho sức khoẻ dữ liệu / thống kê) – không tải mô tả HTML.</summary>
+    /// <summary>A trimmed product row (only the columns needed for data health / statistics) – the HTML description is not loaded.</summary>
     public sealed class AdminProductRow
     {
         public Guid ProductId { get; init; }
@@ -20,20 +20,20 @@ namespace ePriTrackerBackend.Repositories
         public int ActiveTrackersCount { get; init; }
     }
 
-    /// <summary>Truy vấn chỉ-đọc cho trang Admin (giám sát, thống kê).</summary>
+    /// <summary>Read-only queries for the Admin page (monitoring, statistics).</summary>
     public interface IAdminRepository
     {
         Task<List<AdminProductRow>> GetProductRowsAsync(CancellationToken cancellationToken = default);
 
-        /// <summary>Ngày tạo tài khoản (giờ server = giờ VN; tài khoản cũ có thể null).</summary>
+        /// <summary>Account creation dates (server time = Vietnam time; old accounts may be null).</summary>
         Task<List<DateTime?>> GetUserCreatedDatesAsync(CancellationToken cancellationToken = default);
 
         Task<List<DateTimeOffset>> GetNotificationCreatedTimesAsync(CancellationToken cancellationToken = default);
 
-        /// <summary>Số lượt theo dõi (dòng Item).</summary>
+        /// <summary>Number of tracking entries (Item rows).</summary>
         Task<int> CountTrackedItemsAsync(CancellationToken cancellationToken = default);
 
-        /// <summary>Lịch sử giá của các sản phẩm cho trước (lọc thời gian ở tầng trên – SQLite không so sánh được DateTimeOffset).</summary>
+        /// <summary>Price history of the given products (time filtering happens above – SQLite cannot compare DateTimeOffset).</summary>
         Task<List<AdminPricePoint>> GetPriceHistoryAsync(IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default);
     }
 

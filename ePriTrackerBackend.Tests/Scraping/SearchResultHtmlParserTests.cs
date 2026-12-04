@@ -2,7 +2,7 @@ using ePriTrackerBackend.Scraping.Core;
 
 namespace ePriTrackerBackend.Tests.Scraping
 {
-    /// <summary>Thứ tự lấy tên trong thẻ sản phẩm (bước "class name/title" thêm cho GearVN không được đổi kết quả của HACOM).</summary>
+    /// <summary>Order of name sources in a product card (the "class name/title" step added for GearVN must not change HACOM's results).</summary>
     public class SearchResultHtmlParserTests
     {
         private static (string Url, string ExternalId)? Resolve(string url)
@@ -25,8 +25,8 @@ namespace ePriTrackerBackend.Tests.Scraping
                 "<a href='/p/a'><span>Giảm 10%</span><p class='product-card-name'>Chuột không dây ABC</p><span>Đen</span><b class='price'>500.000đ</b></a>"));
         }
 
-        // Thẻ sản phẩm rút gọn từ trang tìm kiếm HACOM đã render (31/10/2026): mọi link có title "Xem chi tiết", thẻ tiêu đề đầu tiên là mã hàng,
-        // tên thật ở <h3 title>, giá gốc gạch ngang bằng class Tailwind "line-through" (không phải <del>), giá bán tách "2.099.000" + <sub>đ</sub>.
+        // Product card trimmed from the rendered HACOM search page (31/10/2026): every link has title "Xem chi tiết", the first heading is the product code,
+        // the real name is in <h3 title>, the original price is struck through with the Tailwind class "line-through" (not <del>), the price is split "2.099.000" + <sub>đ</sub>.
         private const string HacomCard = """
             <div class="group/card">
               <a title="Xem chi tiết" href="/p/mx3s"><img alt="Chuột Logitech MX Master 3S Graphite" src="https://cdn.hacom.vn/mx3s.webp"></a>
@@ -46,8 +46,8 @@ namespace ePriTrackerBackend.Tests.Scraping
         {
             var item = SearchResultHtmlParser.Parse($"<html><body>{HacomCard}</body></html>", "https://shop.vn/search", Resolve, 5).Single();
 
-            Assert.Equal("Chuột Logitech MX Master 3S Graphite (910-007502)", item.Name); // không phải "Xem chi tiết" / "Mã: MELO0271"
-            Assert.Equal(2099000m, item.Price);                                           // không phải giá gạch ngang 2.499.000
+            Assert.Equal("Chuột Logitech MX Master 3S Graphite (910-007502)", item.Name); // not "Xem chi tiết" / "Mã: MELO0271"
+            Assert.Equal(2099000m, item.Price);                                           // not the struck-through price 2.499.000
         }
 
         [Fact]
