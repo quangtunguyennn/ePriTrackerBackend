@@ -6,7 +6,9 @@ using ePriTrackerBackend.Repositories;
 using ePriTrackerBackend.Services.Auth;
 using ePriTrackerBackend.Services.Notification;
 using ePriTrackerBackend.Tests.Helpers;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 
 namespace ePriTrackerBackend.Tests.Services
 {
@@ -243,6 +245,28 @@ namespace ePriTrackerBackend.Tests.Services
 
             Assert.Equal(PasswordCheckResult.Success, _service.Verify(user, "abc"));
             Assert.Equal(PasswordCheckResult.Failed, _service.Verify(user, "abd"));
+        }
+
+        [Fact]
+        public void Verify_StoredHashTypedAsPassword_IsRejected()
+        {
+            // Someone who got the stored hash (DB backup, leaked row) must not be able to sign in by typing the hash itself
+            var user = UserWith("");
+            user.Password = _service.Hash(user, "real-password");
+
+            Assert.Equal(PasswordCheckResult.Failed, _service.Verify(user, user.Password));
+            Assert.Equal(PasswordCheckResult.Success, _service.Verify(user, "real-password"));
+        }
+
+        [Fact]
+        public void Verify_V2HashTypedAsPassword_IsRejected()
+        {
+            var user = UserWith("");
+            var v2 = new PasswordHasher<User>(Options.Create(new PasswordHasherOptions { CompatibilityMode = PasswordHasherCompatibilityMode.IdentityV2 }));
+            user.Password = v2.HashPassword(user, "real-password");
+
+            Assert.Equal(PasswordCheckResult.Failed, _service.Verify(user, user.Password));
+            Assert.Equal(PasswordCheckResult.SuccessRehashNeeded, _service.Verify(user, "real-password")); // old algorithm → re-hash
         }
 
         [Theory]
