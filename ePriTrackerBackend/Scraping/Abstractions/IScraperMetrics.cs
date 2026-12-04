@@ -1,78 +1,78 @@
 namespace ePriTrackerBackend.Scraping.Abstractions
 {
     /// <summary>
-    /// Ghi nhận kết quả mỗi lần lấy dữ liệu từ sàn TMĐT (telemetry Hybrid Scraping).
+    /// Records the outcome of every data fetch from a platform (hybrid scraping telemetry).
     /// </summary>
     public interface IScraperMetrics
     {
-        /// <param name="strategyName">Tên chiến lược đã lấy dữ liệu thành công, xem <see cref="FetchStrategyNames"/>.</param>
+        /// <param name="strategyName">Name of the strategy that succeeded, see <see cref="FetchStrategyNames"/>.</param>
         void RecordSuccess(string strategyName);
 
-        /// <summary>Tất cả chiến lược đều thất bại.</summary>
+        /// <summary>Every strategy failed.</summary>
         void RecordFailure();
 
         /// <summary>
-        /// Số liệu chi tiết theo sàn + loại thao tác cho trang Admin (giám sát cào). Độc lập với 2 bộ đếm cũ ở trên
-        /// (bộ đếm cũ giữ nguyên để /api/admin/metrics/scraper trả đúng con số như trước).
+        /// Detailed per-platform, per-operation figures for the Admin monitoring page. Independent of the two legacy counters above
+        /// (kept so /api/admin/metrics/scraper still returns the same numbers as before).
         /// </summary>
         void Record(ScrapeRecord record);
     }
 
     /// <summary>
-    /// Đọc số liệu telemetry (tách riêng khỏi phần ghi – ISP).
+    /// Reads telemetry figures (separate from the writer side – ISP).
     /// </summary>
     public interface IScraperMetricsReader
     {
         object GetMetrics();
 
         /// <summary>
-        /// Tổng số lần lấy dữ liệu thành công theo chiến lược tải (HttpClient / Playwright) và số lần thất bại –
-        /// cùng bộ đếm với <see cref="GetMetrics"/> (trang sản phẩm qua HybridFetcher + quét trang sự kiện Tiki).
+        /// Total successful fetches per strategy (HttpClient / Playwright) and the number of failures –
+        /// the same counters as <see cref="GetMetrics"/> (product pages through HybridFetcher plus Tiki event page scans).
         /// </summary>
         FetchStrategySummary GetStrategySummary();
 
-        /// <summary>Số liệu theo sàn + loại thao tác và các lỗi gần nhất (chỉ trong bộ nhớ – mất khi khởi động lại server).</summary>
+        /// <summary>Figures per platform and operation plus the latest errors (in memory only – reset when the server restarts).</summary>
         ScraperMetricsSnapshot GetSnapshot();
     }
 
-    /// <summary>Loại thao tác với sàn, dùng làm nhóm thống kê.</summary>
+    /// <summary>Kind of platform operation, used to group statistics.</summary>
     public static class ScrapeOperations
     {
-        /// <summary>Lấy một trang sản phẩm (thêm sản phẩm, job giá cào lẻ).</summary>
+        /// <summary>Fetch one product page (adding a product, single fetch in the price job).</summary>
         public const string Product = "Product";
 
-        /// <summary>Tìm kiếm trên sàn (gợi ý sản phẩm).</summary>
+        /// <summary>Search on the platform (product suggestions).</summary>
         public const string Search = "Search";
 
-        /// <summary>Lấy giá theo lô (job giá).</summary>
+        /// <summary>Batch price lookup (price job).</summary>
         public const string BatchPrice = "BatchPrice";
 
-        /// <summary>Đọc sự kiện / sản phẩm của sự kiện.</summary>
+        /// <summary>Read events or event products.</summary>
         public const string Events = "Events";
     }
 
-    /// <summary>Một lần gọi sàn.</summary>
+    /// <summary>One call to a platform.</summary>
     public sealed record ScrapeRecord
     {
         public string Platform { get; init; }
         public string Operation { get; init; }
         public bool Success { get; init; }
 
-        /// <summary>Chiến lược đã lấy được dữ liệu (nếu có), vd HttpClient / Playwright.</summary>
+        /// <summary>Strategy that returned the data (if any), e.g. HttpClient / Playwright.</summary>
         public string Strategy { get; init; }
 
-        /// <summary>Chiến lược đầu tiên lỗi, phải dùng chiến lược dự phòng.</summary>
+        /// <summary>The first strategy failed and a fallback strategy was used.</summary>
         public bool UsedFallback { get; init; }
 
         public TimeSpan Duration { get; init; }
 
-        /// <summary>Link / từ khoá / mô tả ngắn của thứ được lấy – hiện kèm lỗi để Admin biết lỗi ở đâu.</summary>
+        /// <summary>Link / keyword / short description of what was fetched – shown next to errors so the Admin knows where they happened.</summary>
         public string Target { get; init; }
 
         public string Error { get; init; }
     }
 
-    /// <summary>Hybrid Scraping: bao nhiêu request xong bằng HttpClient, bao nhiêu phải dùng Playwright, bao nhiêu thất bại.</summary>
+    /// <summary>Hybrid scraping: how many requests finished with HttpClient, how many needed Playwright, and how many failed.</summary>
     public sealed class FetchStrategySummary
     {
         public int HttpClientSuccess { get; init; }
@@ -80,18 +80,18 @@ namespace ePriTrackerBackend.Scraping.Abstractions
         public int Failed { get; init; }
         public int TotalRequests => HttpClientSuccess + PlaywrightSuccess + Failed;
 
-        /// <summary>% request xử lý xong bằng HttpClient (làm tròn 2 chữ số; 0 khi chưa có request).</summary>
+        /// <summary>Percentage of requests completed by HttpClient (2 decimals; 0 when there are no requests yet).</summary>
         public double HttpClientRate => TotalRequests > 0 ? Math.Round((double)HttpClientSuccess / TotalRequests * 100, 2) : 0;
     }
 
     public sealed class ScraperMetricsSnapshot
     {
-        /// <summary>Thời điểm bắt đầu đếm (server khởi động).</summary>
+        /// <summary>When counting started (server start).</summary>
         public DateTimeOffset StartedAt { get; init; }
 
         public IReadOnlyList<PlatformOperationStats> Operations { get; init; } = Array.Empty<PlatformOperationStats>();
 
-        /// <summary>Mới nhất trước.</summary>
+        /// <summary>Newest first.</summary>
         public IReadOnlyList<ScrapeErrorEntry> RecentErrors { get; init; } = Array.Empty<ScrapeErrorEntry>();
     }
 
@@ -103,7 +103,7 @@ namespace ePriTrackerBackend.Scraping.Abstractions
         public int Successes { get; init; }
         public int Failures { get; init; }
 
-        /// <summary>Thành công nhưng phải dùng chiến lược dự phòng (vd Tiki: Playwright).</summary>
+        /// <summary>Succeeded, but only after falling back to another strategy (e.g. Tiki: Playwright).</summary>
         public int FallbackSuccesses { get; init; }
 
         public double AverageDurationMs { get; init; }
@@ -120,7 +120,7 @@ namespace ePriTrackerBackend.Scraping.Abstractions
         public string Error { get; init; }
     }
 
-    /// <summary>Không ghi gì – cho nơi không cần telemetry (test, dựng tay).</summary>
+    /// <summary>Records nothing – for places that do not need telemetry (tests, manual construction).</summary>
     public sealed class NullScraperMetrics : IScraperMetrics
     {
         public static readonly NullScraperMetrics Instance = new();

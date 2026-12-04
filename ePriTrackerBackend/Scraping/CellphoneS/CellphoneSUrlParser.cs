@@ -3,11 +3,11 @@ using System.Text.RegularExpressions;
 namespace ePriTrackerBackend.Scraping.CellphoneS
 {
     /// <summary>
-    /// Quy tắc link CellphoneS (khảo sát 20/10/2026):
-    /// - Trang sản phẩm có dạng https://cellphones.com.vn/{slug}.html – đúng MỘT đoạn đường dẫn.
-    ///   Trang danh mục nhiều đoạn (/laptop/asus.html) bị loại ngay ở đây.
-    /// - Mã sản phẩm = slug (trường "sku" trong JSON-LD có khi là mã nội bộ như "VGA.AS.164" nên không dùng).
-    /// - Query, "#...", dấu "/" cuối, chữ hoa, http://, www. đều trỏ về cùng trang → chuẩn hoá về một dạng.
+    /// CellphoneS link rules (checked 20/10/2026):
+    /// - Product pages look like https://cellphones.com.vn/{slug}.html – exactly ONE path segment.
+    ///   Category pages with several segments (/laptop/asus.html) are rejected here.
+    /// - Product ID = slug (the JSON-LD "sku" is sometimes an internal code like "VGA.AS.164", so it is not used).
+    /// - Query strings, "#...", trailing "/", upper case, http:// and www. all point to the same page → normalized to one form.
     /// </summary>
     public static class CellphoneSUrlParser
     {
@@ -22,7 +22,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                 || uri.Host.Equals("www.cellphones.com.vn", StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>Lấy slug (viết thường) từ link dạng /{slug}.html.</summary>
+        /// <summary>Gets the slug (lower case) from a /{slug}.html link.</summary>
         public static bool TryGetSlug(string url, out string slug)
         {
             slug = null;
@@ -38,7 +38,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             return true;
         }
 
-        /// <summary>Dạng link chuẩn lưu trong DB: https://cellphones.com.vn/{slug}.html</summary>
+        /// <summary>Canonical link stored in the database: https://cellphones.com.vn/{slug}.html</summary>
         public static string NormalizeProductUrl(string slug) => $"{BaseUrl}/{slug}.html";
 
         private static bool TryParseAbsolute(string url, out Uri uri)
@@ -47,7 +47,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             if (string.IsNullOrWhiteSpace(url)) return false;
 
             string candidate = url.Trim();
-            if (!candidate.Contains("://")) candidate = "https://" + candidate; // người dùng dán "cellphones.com.vn/..." không có scheme
+            if (!candidate.Contains("://")) candidate = "https://" + candidate; // users paste "cellphones.com.vn/..." without a scheme
 
             return Uri.TryCreate(candidate, UriKind.Absolute, out uri)
                 && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);

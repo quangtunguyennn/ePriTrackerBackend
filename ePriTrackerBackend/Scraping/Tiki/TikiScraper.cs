@@ -7,21 +7,21 @@ using Microsoft.Extensions.Logging;
 namespace ePriTrackerBackend.Scraping.Tiki
 {
     /// <summary>
-    /// Strategy cho sàn Tiki: lấy chi tiết/tìm kiếm sản phẩm qua API (Hybrid: HttpClient → Playwright)
-    /// và quét trang sự kiện khuyến mãi (Playwright).
+    /// Tiki strategy: product details and search through the API (hybrid: HttpClient → Playwright)
+    /// and promotional event pages (Playwright).
     /// </summary>
     public class TikiScraper : ISearchablePlatformScraper, IEventScraper
     {
         public const string PlatformName = "Tiki";
 
-        // API banner sự kiện nằm ở tên miền khác (tka.tiki.vn)
+        // The event banner API lives on another domain (tka.tiki.vn)
         private const string EventBannerApiUrl = "https://tka.tiki.vn/widget/api/v1/banners-group?group=banner_carousel_2_8";
 
         private readonly IHybridFetcher _fetcher;
         private readonly ITikiBrowserService _browser;
         private readonly ILogger<TikiScraper> _logger;
 
-        // Mỗi sàn có bộ fetcher (thứ tự chiến lược tải) riêng → lấy bản đăng ký theo key "Tiki"
+        // Every platform has its own fetcher (strategy order) → resolve the registration keyed "Tiki"
         public TikiScraper(
             [FromKeyedServices(PlatformName)] IHybridFetcher fetcher,
             ITikiBrowserService browser,
@@ -68,8 +68,8 @@ namespace ePriTrackerBackend.Scraping.Tiki
         }
 
         /// <summary>
-        /// API chi tiết Tiki: "images" là mảng object, mỗi phần tử có nhiều cỡ của cùng một ảnh
-        /// (base_url gốc, large_url 1200px, medium_url, thumbnail_url) → lấy large_url, thiếu thì base_url.
+        /// Tiki product API: "images" is an array of objects, each holding several sizes of the same image
+        /// (base_url original, large_url 1200px, medium_url, thumbnail_url) → take large_url, falling back to base_url.
         /// </summary>
         public static IEnumerable<string> GetGalleryImages(JsonElement root)
         {
@@ -82,20 +82,20 @@ namespace ePriTrackerBackend.Scraping.Tiki
             }
         }
 
-        /// <summary>API chi tiết Tiki: "highlight": { "items": [ "câu 1", ... ] } – "Đặc điểm nổi bật".</summary>
+        /// <summary>Tiki product API: "highlight": { "items": [ "line 1", ... ] } – the "key features".</summary>
         public static IEnumerable<string> GetHighlights(JsonElement root)
         {
             if (!root.TryGetProperty("highlight", out var highlight) || highlight.ValueKind != JsonValueKind.Object) yield break;
             foreach (var line in ProductGallery.StringArray(highlight, "items")) yield return line;
         }
 
-        /// <summary>"discontinue" / "discontinued" = Tiki ngừng kinh doanh sản phẩm (khác "out_of_stock", "upcoming").</summary>
+        /// <summary>"discontinue" / "discontinued" = Tiki stopped selling the product (unlike "out_of_stock", "upcoming").</summary>
         public static bool IsDiscontinuedStatus(string status)
             => status?.Trim().ToLowerInvariant() is "discontinue" or "discontinued";
 
         /// <summary>
-        /// inventory_status của API chi tiết Tiki. "upcoming" (sắp về hàng) cũng tính là hết hàng – đã thống nhất với nhóm.
-        /// Giá trị lạ / không có → null (không kết luận, để quy tắc dựa vào giá).
+        /// inventory_status of the Tiki product API. "upcoming" (back soon) also counts as out of stock – agreed with the team.
+        /// Unknown / missing values → null (no conclusion; the price-based rule decides).
         /// </summary>
         public static bool? ParseInventoryStatus(string status) => status?.Trim().ToLowerInvariant() switch
         {
@@ -119,7 +119,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
             {
                 JsonElement root = await _fetcher.FetchJsonAsync(EventBannerApiUrl, cancellationToken: cancellationToken);
 
-                // Bắt lấy toàn bộ JSON thô mà Tiki trả về
+                // Capture the raw JSON returned by Tiki
                 string rawJson = root.ValueKind != JsonValueKind.Undefined ? root.GetRawText() : "Empty response (blocked by WAF)";
 
                 if (root.TryGetProperty("data", out JsonElement dataArray) && dataArray.ValueKind == JsonValueKind.Array)
@@ -150,7 +150,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
                     }
                 }
 
-                // BẪY BẮT LỖI: Nếu lấy được 0 sự kiện, ném thẳng JSON của Tiki ra để Admin thấy trên Swagger/UI
+                // No event found → throw Tiki's raw JSON so the Admin can see it in Swagger/UI
                 if (events.Count == 0)
                 {
                     throw new Exception($"Tiki returned: {rawJson}");
@@ -160,7 +160,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
             }
             catch (Exception ex)
             {
-                // Giữ hành vi cũ: chỉ mang message ra ngoài để Controller trả về cho client
+                // Keep the previous behaviour: only the message goes out, for the controller to return
                 throw new Exception(ex.Message);
             }
         }
@@ -169,20 +169,20 @@ namespace ePriTrackerBackend.Scraping.Tiki
         {
             try
             {
-                // Playwright bóc tách DOM của trang Landing Page, trả về JSON giả lập dạng API { data: [...] }
+                // Playwright extracts the landing page DOM and returns API-like JSON { data: [...] }
                 JsonElement root = await _browser.ScrapeEventPageAsync(eventUrl);
                 return ParseProductList(root);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "[TikiScraper] Lỗi cào sản phẩm sự kiện: {Url}", eventUrl);
+                _logger.LogError(ex, "[TikiScraper] Failed to scrape event products: {Url}", eventUrl);
                 return Array.Empty<ScrapedProduct>();
             }
         }
 
         /// <summary>
-        /// Đọc mảng "data" chung cho kết quả tìm kiếm API và kết quả quét DOM trang sự kiện.
-        /// Phần tử không có "id" bị bỏ qua.
+        /// Reads the "data" array shared by API search results and event page DOM scans.
+        /// Items without "id" are skipped.
         /// </summary>
         private static IReadOnlyList<ScrapedProduct> ParseProductList(JsonElement root)
         {

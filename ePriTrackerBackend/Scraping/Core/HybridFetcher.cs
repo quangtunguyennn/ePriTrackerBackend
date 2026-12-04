@@ -5,8 +5,8 @@ using Microsoft.Extensions.Logging;
 namespace ePriTrackerBackend.Scraping.Core
 {
     /// <summary>
-    /// Thử lần lượt các chiến lược tải theo thứ tự truyền vào (ví dụ HttpClient → Playwright).
-    /// Đây là nơi DUY NHẤT ghi telemetry cho việc gọi API sàn.
+    /// Tries the fetch strategies in the given order (e.g. HttpClient → Playwright).
+    /// This is the ONLY place that records telemetry for platform API calls.
     /// </summary>
     public class HybridFetcher : IHybridFetcher
     {
@@ -15,7 +15,7 @@ namespace ePriTrackerBackend.Scraping.Core
         private readonly ILogger<HybridFetcher> _logger;
         private readonly string _platform;
 
-        /// <param name="platform">Tên sàn – để trang Admin thống kê theo sàn.</param>
+        /// <param name="platform">Platform name – lets the Admin page group statistics per platform.</param>
         public HybridFetcher(IEnumerable<IFetchStrategy> strategies, IScraperMetrics metrics, ILogger<HybridFetcher> logger, string platform = null)
         {
             _platform = platform ?? "?";
@@ -48,24 +48,24 @@ namespace ePriTrackerBackend.Scraping.Core
                     });
                     return result;
                 }
-                // 404/410 = sản phẩm không tồn tại: chiến lược dự phòng (vd Playwright – để vượt chặn) cũng chỉ nhận 404 sau ~18 giây
-                // và còn làm mất mã trạng thái → dừng ngay, ném nguyên lỗi để job giá nhận ra "không còn trên sàn"
+                // 404/410 = product does not exist: a fallback (e.g. Playwright, used to get past blocks) would also get 404 after ~18 seconds
+                // and lose the status code → stop now and rethrow so the price job can detect "no longer on the platform"
                 catch (Exception ex) when (!isLast && !cancellationToken.IsCancellationRequested && !ScrapeErrors.IsNotFound(ex))
                 {
-                    _logger.LogWarning("{Strategy} thất bại ({Msg}). Chuyển sang {Next} cho: {Path}",
+                    _logger.LogWarning("{Strategy} failed ({Msg}). Switching to {Next} for: {Path}",
                         strategy.Name, ex.Message, _strategies[i + 1].Name, path);
                 }
                 catch (Exception ex) when (isLast || ScrapeErrors.IsNotFound(ex))
                 {
-                    if (isLast) _logger.LogError("Tất cả chiến lược tải đều thất bại. Bỏ cuộc cho: {Path}", path);
-                    else _logger.LogWarning("{Strategy}: sàn báo không tồn tại ({Msg}), không chuyển dự phòng: {Path}", strategy.Name, ex.Message, path);
+                    if (isLast) _logger.LogError("All fetch strategies failed. Giving up on: {Path}", path);
+                    else _logger.LogWarning("{Strategy}: platform reports not found ({Msg}), skipping fallback: {Path}", strategy.Name, ex.Message, path);
                     _metrics.RecordFailure();
                     _metrics.Record(new ScrapeRecord
                     {
                         Platform = _platform, Operation = ScrapeOperations.Product, Success = false,
                         Duration = stopwatch.Elapsed, Target = path, Error = ex.Message
                     });
-                    throw; // Giữ nguyên lỗi gốc để tầng trên xử lý như trước
+                    throw; // keep the original error so callers handle it as before
                 }
             }
         }

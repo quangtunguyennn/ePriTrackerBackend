@@ -5,22 +5,22 @@ using Microsoft.Extensions.Logging;
 namespace ePriTrackerBackend.Scraping.CellphoneS
 {
     /// <summary>
-    /// Sự kiện CellphoneS TỰ ĐĂNG:
-    /// - Flash sale: qua GraphQL (<see cref="ICellphoneSApi"/>) – ~1,5 giây, có giờ bắt đầu/kết thúc chính xác, số suất.
-    /// - "Deal sốc mỗi ngày": danh sách do website TỰ TÍNH từ nhiều danh mục (không phải chiến dịch có API) → đọc từ trang chủ
-    ///   đã render (<see cref="IPageRenderer"/>), thưa (mỗi <see cref="HomeRenderInterval"/>), giữa các lần dùng kết quả cũ.
-    /// - API flash sale lỗi → render trang chủ ngay và lấy flash sale từ đó (bộ đọc HTML <see cref="CellphoneSHomeEventParser"/>).
-    /// - Hot sale (tab "BẮT NHỊP SĂN DEAL", "HOT SALE CUỐI TUẦN – Phụ kiện, PC"...): mỗi nhóm trong cấu hình trang chủ là một sự kiện,
-    ///   qua GraphQL sale_off_group (giá hot sale + giờ kết thúc chính xác); API lỗi một lượt → dùng lại kết quả lần trước còn hạn
-    ///   (không thì job sẽ xoá nhầm sự kiện có giờ chính xác vì "sàn không còn trả về").
-    /// Ưu đãi thẻ ngân hàng (/uu-dai-doi-tac) không lấy: giá trên trang không giảm.
+    /// AUTO-PUBLISHED CellphoneS events:
+    /// - Flash sales: through GraphQL (<see cref="ICellphoneSApi"/>) – ~1.5 s, exact start/end times and quotas.
+    /// - "Deal sốc mỗi ngày" (daily deals): a list the website BUILDS from many categories (no campaign API) → read from the rendered
+    ///   home page (<see cref="IPageRenderer"/>), sparingly (every <see cref="HomeRenderInterval"/>), reusing the last result in between.
+    /// - Flash sale API down → render the home page right away and read flash sales from it (HTML parser <see cref="CellphoneSHomeEventParser"/>).
+    /// - Hot sales (tabs "BẮT NHỊP SĂN DEAL", "HOT SALE CUỐI TUẦN – Phụ kiện, PC"...): every group in the home page config is one event,
+    ///   through GraphQL sale_off_group (hot sale price + exact end time); if the API fails once → reuse the last unexpired result
+    ///   (otherwise the sync job would wrongly delete events with exact times because "the platform no longer returns them").
+    /// Bank card offers (/uu-dai-doi-tac) are not collected: prices on that page are not discounted.
     /// </summary>
     public sealed class CellphoneSEventSource : IAutoEventSource
     {
-        /// <summary>Render trang chủ (Playwright, ~10–20 giây) tối đa mỗi khoảng này khi API flash sale vẫn chạy tốt.</summary>
+        /// <summary>Render the home page (Playwright, ~10–20 s) at most this often while the flash sale API works.</summary>
         public static readonly TimeSpan HomeRenderInterval = TimeSpan.FromHours(2);
 
-        /// <summary>Kết quả render cũ quá hạn này thì thôi dùng (sự kiện cuốn chiếu sẽ tự hết hạn).</summary>
+        /// <summary>Stop reusing an old render result after this age (rolling deals then expire on their own).</summary>
         public static readonly TimeSpan HomeEventsMaxAge = TimeSpan.FromHours(6);
 
         private readonly ICellphoneSApi _api;
@@ -28,11 +28,11 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         private readonly ILogger<CellphoneSEventSource> _logger;
         private readonly TimeProvider _time;
 
-        // Singleton, chỉ AutoEventSyncService gọi (đã khoá tuần tự) → không cần lock
+        // Singleton, only called by AutoEventSyncService (already serialized) → no lock needed
         private IReadOnlyList<ScrapedEvent> _homeEvents = Array.Empty<ScrapedEvent>();
-        private DateTimeOffset _lastRender = DateTimeOffset.MinValue;        // lần render THÀNH CÔNG gần nhất (tuổi của deal)
-        private DateTimeOffset _lastRenderAttempt = DateTimeOffset.MinValue; // render lỗi cũng chờ đủ khoảng mới thử lại
-        private IReadOnlyList<ScrapedEvent> _lastHotSales = Array.Empty<ScrapedEvent>(); // dự phòng khi API hot sale lỗi
+        private DateTimeOffset _lastRender = DateTimeOffset.MinValue;        // last SUCCESSFUL render (age of the deals)
+        private DateTimeOffset _lastRenderAttempt = DateTimeOffset.MinValue; // a failed render also waits a full interval before retrying
+        private IReadOnlyList<ScrapedEvent> _lastHotSales = Array.Empty<ScrapedEvent>(); // fallback when the hot sale API fails
 
         public CellphoneSEventSource(ICellphoneSApi api, IPageRenderer renderer, ILogger<CellphoneSEventSource> logger, TimeProvider timeProvider = null)
         {
@@ -57,7 +57,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 apiError = ex;
-                _logger.LogWarning(ex, "⚠️ API flash sale CellphoneS lỗi – chuyển sang đọc trang chủ.");
+                _logger.LogWarning(ex, "⚠️ CellphoneS flash sale API failed – reading the home page instead.");
             }
 
             IReadOnlyList<ScrapedEvent> homeFlashSales = null;
@@ -69,17 +69,17 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                     string html = await _renderer.RenderAsync(CellphoneSHomeEventParser.HomeUrl, cancellationToken);
                     var parsed = CellphoneSHomeEventParser.Parse(html, now);
 
-                    // Khối có giờ kết thúc = flash sale (chỉ dùng khi API lỗi); không có = deal cuốn chiếu
+                    // Blocks with an end time = flash sales (only used when the API failed); without = rolling deals
                     homeFlashSales = parsed.Where(e => e.EndsAt != null).ToList();
                     _homeEvents = parsed.Where(e => e.EndsAt == null).ToList();
                     _lastRender = now;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException && apiError == null)
                 {
-                    // API vẫn tốt → trả flash sale; deal dùng kết quả cũ (nếu chưa quá hạn)
-                    _logger.LogWarning(ex, "⚠️ Không đọc được trang chủ CellphoneS, giữ deal của lần trước.");
+                    // API still works → return flash sales; deals reuse the previous result (if not too old)
+                    _logger.LogWarning(ex, "⚠️ Could not read the CellphoneS home page, keeping the previous deals.");
                 }
-                // Cả API lẫn trang chủ đều lỗi → ném (nơi gọi giữ nguyên dữ liệu cũ)
+                // Both the API and the home page failed → throw (the caller keeps the existing data)
             }
 
             var deals = now - _lastRender < HomeEventsMaxAge ? _homeEvents : Array.Empty<ScrapedEvent>();
@@ -96,14 +96,14 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogWarning(ex, "⚠️ API hot sale CellphoneS lỗi – dùng lại kết quả lần trước.");
+                _logger.LogWarning(ex, "⚠️ CellphoneS hot sale API failed – reusing the previous result.");
                 return _lastHotSales.Where(e => e.EndsAt > now).ToList();
             }
         }
 
         /// <summary>
-        /// Cấu hình trang chủ → các nhóm hot sale → nhóm ĐANG chạy (from_date ≤ bây giờ &lt; to_date) → sản phẩm (tên, ảnh, link, giá gốc
-        /// tra theo lô) với giá hot sale của nhóm.
+        /// Home page config → hot sale groups → groups RUNNING NOW (from_date ≤ now &lt; to_date) → products (name, image, link, original price
+        /// looked up in batches) with the group's hot sale price.
         /// </summary>
         private async Task<IReadOnlyList<ScrapedEvent>> GetHotSalesFromApiAsync(DateTimeOffset now, CancellationToken cancellationToken)
         {
@@ -119,8 +119,8 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // Một nhóm lỗi không kéo theo các nhóm khác; nhóm này giữ kết quả lần trước còn hạn
-                    _logger.LogWarning("⚠️ Không đọc được hot sale {Group}: {Message}", groupRef.GroupUd, ex.Message);
+                    // One failing group does not affect the others; it keeps its last unexpired result
+                    _logger.LogWarning("⚠️ Could not read hot sale {Group}: {Message}", groupRef.GroupUd, ex.Message);
                     var previous = _lastHotSales.FirstOrDefault(e => e.Url == url && e.EndsAt > now);
                     if (previous != null) events.Add(previous);
                 }
@@ -159,7 +159,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             if (product == null) return null;
 
             decimal price = item.SalePrice > 0 ? item.SalePrice : product.Price ?? 0;
-            decimal original = Math.Max(product.OriginalPrice ?? 0, product.Price ?? 0); // giá niêm yết / giá bán thường
+            decimal original = Math.Max(product.OriginalPrice ?? 0, product.Price ?? 0); // list price / regular selling price
 
             return new ScrapedProduct
             {
@@ -174,8 +174,8 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         }
 
         /// <summary>
-        /// Cấu hình trang chủ → nhóm flash sale → khung ĐANG chạy → sản phẩm + giá → link (tra theo lô).
-        /// Trước giờ mở bán CellphoneS giấu giá flash (=0) → dùng giá đặc biệt; khung chưa chạy thì chưa đăng.
+        /// Home page config → flash sale groups → slot RUNNING NOW → products + prices → links (batch lookup).
+        /// Before a slot opens CellphoneS hides the flash price (=0) → use the special price; slots not started yet are not published.
         /// </summary>
         private async Task<IReadOnlyList<ScrapedEvent>> GetFlashSalesFromApiAsync(DateTimeOffset now, CancellationToken cancellationToken)
         {

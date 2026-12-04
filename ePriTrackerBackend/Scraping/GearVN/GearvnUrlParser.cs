@@ -3,11 +3,11 @@ using System.Text.RegularExpressions;
 namespace ePriTrackerBackend.Scraping.Gearvn
 {
     /// <summary>
-    /// Quy tắc link GearVN (web Next.js, dữ liệu Haravan):
-    /// - Trang sản phẩm: https://gearvn.com/products/{handle}; kiểu Haravan /collections/{danh-muc}/products/{handle} cũng trỏ về
-    ///   cùng sản phẩm. Trang khác (danh mục /collections/..., /pages/..., /blogs/...) bị loại ngay ở đây.
-    /// - Mỗi phiên bản (màu, cấu hình) là một sản phẩm riêng có handle riêng → bỏ query (kể cả ?variant=).
-    /// - Mã sản phẩm = handle (viết thường).
+    /// GearVN link rules (Next.js website, Haravan data):
+    /// - Product page: https://gearvn.com/products/{handle}; the Haravan form /collections/{category}/products/{handle} points to
+    ///   the same product. Other pages (categories /collections/..., /pages/..., /blogs/...) are rejected right here.
+    /// - Each variant (colour, configuration) is a separate product with its own handle → drop the query (including ?variant=).
+    /// - Product ID = handle (lower case).
     /// </summary>
     public static class GearvnUrlParser
     {
@@ -22,7 +22,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
                 || uri.Host.Equals("www.gearvn.com", StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>Lấy handle (viết thường) từ link /products/{handle} hoặc /collections/{x}/products/{handle}.</summary>
+        /// <summary>Gets the handle (lower case) from a /products/{handle} or /collections/{x}/products/{handle} link.</summary>
         public static bool TryGetHandle(string url, out string handle)
         {
             handle = null;
@@ -42,7 +42,7 @@ namespace ePriTrackerBackend.Scraping.Gearvn
             return true;
         }
 
-        /// <summary>Dạng link chuẩn lưu trong DB: https://gearvn.com/products/{handle}</summary>
+        /// <summary>Canonical link stored in the DB: https://gearvn.com/products/{handle}</summary>
         public static string NormalizeProductUrl(string handle) => $"{BaseUrl}/products/{handle}";
 
         private static bool TryParseAbsolute(string url, out Uri uri)
@@ -50,9 +50,9 @@ namespace ePriTrackerBackend.Scraping.Gearvn
             uri = null;
             if (string.IsNullOrWhiteSpace(url)) return false;
 
-            // Người dùng hay dán kèm tiêu đề phía sau link → lấy phần link đầu tiên
+            // Users often paste a title after the link → take the first link part
             string candidate = url.Trim().Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries)[0];
-            if (!candidate.Contains("://")) candidate = "https://" + candidate; // dán "gearvn.com/..." không có scheme
+            if (!candidate.Contains("://")) candidate = "https://" + candidate; // "gearvn.com/..." pasted without a scheme
 
             return Uri.TryCreate(candidate, UriKind.Absolute, out uri)
                 && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);

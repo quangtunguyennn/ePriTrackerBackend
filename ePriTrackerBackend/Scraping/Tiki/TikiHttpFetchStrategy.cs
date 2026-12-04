@@ -4,7 +4,7 @@ using ePriTrackerBackend.Scraping.Abstractions;
 namespace ePriTrackerBackend.Scraping.Tiki
 {
     /// <summary>
-    /// Tầng 1: gọi thẳng API Tiki bằng HttpClient (nhanh, tốn ít tài nguyên). Hay bị WAF chặn (403/429).
+    /// Layer 1: calls the Tiki API directly with HttpClient (fast, light). Often blocked by the WAF (403/429).
     /// </summary>
     public class TikiHttpFetchStrategy : IFetchStrategy
     {
@@ -31,17 +31,17 @@ namespace ePriTrackerBackend.Scraping.Tiki
             var client = _httpClientFactory.CreateClient(HttpClientName);
             using var response = await client.GetAsync(fullUrl, timeoutCts.Token);
 
-            // Bị chặn (403, 429, 503...) → HttpRequestException → HybridFetcher chuyển sang Playwright
+            // Blocked (403, 429, 503...) → HttpRequestException → HybridFetcher falls back to Playwright
             response.EnsureSuccessStatusCode();
 
             await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
             using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token);
-            return document.RootElement.Clone(); // Clone để giữ data khi document bị dispose
+            return document.RootElement.Clone(); // Clone so the data survives disposing the document
         }
 
         /// <summary>
-        /// Đường dẫn tương đối → ghép với https://tiki.vn. URL tuyệt đối (vd: API banner ở tka.tiki.vn) dùng nguyên,
-        /// nhưng chỉ chấp nhận tên miền Tiki để HttpClient này không bị dùng gọi sang site khác.
+        /// Relative paths → prefixed with https://tiki.vn. Absolute URLs (e.g. the banner API on tka.tiki.vn) are used as is,
+        /// but only Tiki domains are accepted so this HttpClient cannot be used to call other sites.
         /// </summary>
         private static string BuildUrl(string path)
         {

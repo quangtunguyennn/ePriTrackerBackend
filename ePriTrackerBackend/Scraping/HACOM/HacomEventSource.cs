@@ -5,13 +5,13 @@ using Microsoft.Extensions.Logging;
 namespace ePriTrackerBackend.Scraping.Hacom
 {
     /// <summary>
-    /// Sự kiện HACOM TỰ ĐĂNG (như CellphoneS, GearVN): trang https://hacom.vn/deal (vd "Flash Sale Cuối Tuần") – mỗi tên chương trình
-    /// (dealTitle) đang chạy là một sự kiện, có giờ bắt đầu/kết thúc chính xác (fromDate/toDate).
-    /// - Chính: gọi thẳng API nội bộ của trang (<see cref="DealApiUrl"/>, &lt;1 giây). LƯU Ý: robots.txt của apis-web.hacom.vn ghi
-    ///   "Disallow: /" – nhóm đã chọn vẫn gọi, tần suất thấp (job 15 phút/lần, kết quả nhớ <see cref="ResultLifetime"/>).
-    /// - Dự phòng (API lỗi / bị chặn): mở trang /deal bằng trình duyệt (trang này robots.txt của hacom.vn cho phép) và đọc chính
-    ///   phản hồi API mà trang tự tải (<see cref="IPageResponseCapture"/>, ~5–10 giây).
-    /// - Cả hai lỗi → ném (job giữ nguyên sự kiện cũ, không xoá). API trả danh sách rỗng = hiện không có deal (không dùng dự phòng).
+    /// AUTO-PUBLISHED HACOM events (like CellphoneS, GearVN): the https://hacom.vn/deal page (e.g. "Flash Sale Cuối Tuần") – each running
+    /// program name (dealTitle) is one event with exact start/end times (fromDate/toDate).
+    /// - Primary: call the page's internal API directly (<see cref="DealApiUrl"/>, &lt;1 second). NOTE: robots.txt of apis-web.hacom.vn says
+    ///   "Disallow: /" – the team chose to call it anyway at a low rate (job every 15 minutes, result cached for <see cref="ResultLifetime"/>).
+    /// - Fallback (API error / blocked): open the /deal page in a browser (allowed by hacom.vn's robots.txt) and read the
+    ///   API response the page loads itself (<see cref="IPageResponseCapture"/>, ~5–10 seconds).
+    /// - Both fail → throw (the job keeps the old events, deletes nothing). An empty API list = no deals right now (no fallback).
     /// </summary>
     public sealed class HacomEventSource : IAutoEventSource
     {
@@ -80,15 +80,15 @@ namespace ePriTrackerBackend.Scraping.Hacom
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                _logger.LogWarning("⚠️ Gọi API deal HACOM lỗi ({Message}) – mở trang /deal bằng trình duyệt.", ex.Message);
+                _logger.LogWarning("⚠️ HACOM deal API failed ({Message}) – opening the /deal page in a browser.", ex.Message);
             }
 
-            // Dự phòng: lỗi ở đây thì ném lên – nơi gọi giữ nguyên dữ liệu cũ
+            // Fallback: an error here is thrown up – the caller keeps the old data
             string json = await _pageCapture.CaptureResponseAsync(DealPageUrl, DealApiPath, PageCaptureTimeout, cancellationToken);
             return HacomDealParser.Parse(json);
         }
 
-        /// <summary>Gom theo chương trình đang chạy; sản phẩm còn hiệu lực, có giá và link hợp lệ, theo thứ tự HACOM sắp.</summary>
+        /// <summary>Groups by running program; products still valid, with a price and a valid link, in HACOM's order.</summary>
         public static IReadOnlyList<ScrapedEvent> ToEvents(IReadOnlyList<HacomDeal> deals, DateTimeOffset now)
         {
             var events = new List<ScrapedEvent>();
@@ -109,7 +109,7 @@ namespace ePriTrackerBackend.Scraping.Hacom
                 {
                     Title = program.Key.Title,
                     Url = $"{DealPageUrl}#{Uri.EscapeDataString(program.Key.Title)}",
-                    ImageUrl = products.FirstOrDefault()?.ImageUrl, // không có banner → FE ghép lưới ảnh sản phẩm
+                    ImageUrl = products.FirstOrDefault()?.ImageUrl, // no banner → the FE builds a grid from product images
                     EndsAt = program.Key.ToDate,
                     Products = products
                 });

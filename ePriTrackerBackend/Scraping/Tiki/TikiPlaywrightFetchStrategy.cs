@@ -4,7 +4,7 @@ using ePriTrackerBackend.Scraping.Abstractions;
 namespace ePriTrackerBackend.Scraping.Tiki
 {
     /// <summary>
-    /// Tầng 2: gọi API Tiki từ bên trong trình duyệt ảo Playwright (có cookie/session thật, vượt WAF). Chậm hơn tầng 1.
+    /// Layer 2: calls the Tiki API from inside a Playwright browser (real cookies/session, passes the WAF). Slower than layer 1.
     /// </summary>
     public class TikiPlaywrightFetchStrategy : IFetchStrategy
     {
@@ -17,7 +17,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
 
         public string Name => FetchStrategyNames.Playwright;
 
-        // Timeout/CancellationToken chưa được TikiBrowserService hỗ trợ – giữ hành vi cũ
+        // Timeout/CancellationToken are not supported by TikiBrowserService yet – keeps the previous behaviour
         public Task<JsonElement> FetchJsonAsync(string path, FetchOptions options, CancellationToken cancellationToken = default)
             => _browser.FetchTikiApiAsync(path);
     }

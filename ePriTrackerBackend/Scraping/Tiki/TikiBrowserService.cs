@@ -8,7 +8,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
     public interface ITikiBrowserService
     {
         Task<JsonElement> FetchTikiApiAsync(string apiPath);
-        Task<JsonElement> ScrapeEventPageAsync(string eventUrl); // Thêm mới vào Interface
+        Task<JsonElement> ScrapeEventPageAsync(string eventUrl);
     }
 
     public class TikiBrowserService : ITikiBrowserService, IAsyncDisposable
@@ -19,15 +19,15 @@ namespace ePriTrackerBackend.Scraping.Tiki
         private IBrowser _browser;
         private IBrowserContext _context;
 
-        // Chỉ được GÁN bên trong _lock. Bên ngoài lock chỉ được ĐỌC vào biến local rồi dùng biến local.
+        // Only ASSIGNED inside _lock. Outside the lock, read it into a local variable and use that.
         private volatile IPage _sharedPage;
         private readonly SemaphoreSlim _lock = new SemaphoreSlim(1, 1);
         private const string TikiBaseUrl = "https://tiki.vn";
 
-        // Cuộn + bấm "Xem thêm" để trang nạp thêm sản phẩm. Danh sách Tiki nạp chậm và thất thường (cùng trang, hai lần cào
-        // từng ra 387 và 40 sản phẩm khi dừng ngay lúc chiều cao trang chưa đổi) → chờ sản phẩm đầu tiên xuất hiện (~6 giây),
-        // dừng khi SỐ SẢN PHẨM không tăng qua 2 nhịp liên tiếp, tối đa 8 nhịp.
-        // Chỉ bấm <button> "Xem thêm" (nạp thêm tại chỗ), không bấm link cùng nhãn – link dẫn sang trang khác làm hỏng lượt đọc.
+        // Scrolls and clicks "Xem thêm" (load more) so the page loads more products. Tiki loads its list slowly and unevenly (the same page
+        // once gave 387 and once 40 products when stopping as soon as the page height stopped changing) → wait for the first product (~6 s),
+        // stop when the PRODUCT COUNT does not grow for 2 consecutive rounds, at most 8 rounds.
+        // Only clicks the "Xem thêm" <button> (loads in place), never a link with the same label – links navigate away and break the read.
         private const string ScrollAndExpandScript = @"async () => {
             const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
             const count = () => document.querySelectorAll('[data-view-id=""product_list_item""], a.product-item, div.product-item, a[href*=""-p""]').length;
@@ -55,11 +55,11 @@ namespace ePriTrackerBackend.Scraping.Tiki
         }";
 
         /// <summary>
-        /// Đọc sản phẩm trên trang sự kiện → JSON dạng API { data: [{ id, name, price, original_price, thumbnail_url, url_path }] }.
-        /// 1) Thẻ sản phẩm kiểu cũ (data-view-id="product_list_item", .product-item) – trang /khuyen-mai/ hiện tại.
-        /// 2) Không thấy thẻ nào → dự phòng: mọi link tới trang sản phẩm Tiki (…-p123) có chữ giá "₫"
-        ///    (trang /bo-suu-tap/ dùng thẻ &lt;a class="sc-…"&gt; sinh tự động, link không có ".html").
-        /// Public để test chạy script trên HTML mẫu bằng trình duyệt thật.
+        /// Reads products on an event page → API-like JSON { data: [{ id, name, price, original_price, thumbnail_url, url_path }] }.
+        /// 1) Classic product cards (data-view-id="product_list_item", .product-item) – current /khuyen-mai/ pages.
+        /// 2) No cards found → fallback: every link to a Tiki product page (…-p123) that contains a "₫" price
+        ///    (/bo-suu-tap/ pages use generated &lt;a class="sc-…"&gt; cards whose links have no ".html").
+        /// Public so tests can run the script on sample HTML in a real browser.
         /// </summary>
         public const string EventProductsScript = @"
             () => {
@@ -68,10 +68,10 @@ namespace ePriTrackerBackend.Scraping.Tiki
                 const parsePrice = (t) => parseInt((t || '').replace(/[^\d]/g, ''), 10) || 0;
                 const isStrike = (el) => { try { return getComputedStyle(el).textDecorationLine.includes('line-through'); } catch (e) { return false; } };
                 const idFromUrl = (u) => { const m = (u || '').match(/-p(\d+)(?:\.html)?(?:[?#/]|$)/); return m ? parseInt(m[1], 10) : 0; };
-                // url_path luôn có đuôi .html, bỏ query – để TikiUrlParser nhận ra mã sản phẩm
+                // url_path always ends with .html and has no query – so TikiUrlParser can read the product ID
                 const toPath = (u) => { let p = u.split('?')[0].split('#')[0].replace('https://tiki.vn/', ''); if (!p.endsWith('.html')) p += '.html'; return p; };
-                // Ảnh sản phẩm: thẻ Top 10 có ảnh huy chương xếp hạng (alt=""sale_rank"", /ts/upload/) đứng TRƯỚC ảnh sản phẩm
-                // → ưu tiên ảnh /product/, bỏ huy chương/nhãn; không có thì lấy ảnh đầu tiên không phải nhãn
+                // Product image: Top 10 cards put a rank medal image (alt=""sale_rank"", /ts/upload/) BEFORE the product image
+                // → prefer /product/ images and skip medals/labels; otherwise take the first image that is not a label
                 const badgeAlts = ['sale_rank', 'product_image_badge', 'badge', 'icon'];
                 const srcOf = (el) => ((el.tagName === 'SOURCE' ? el.getAttribute('srcset') : (el.getAttribute('data-src') || el.getAttribute('src') || el.getAttribute('srcset'))) || '').split(' ')[0];
                 const imageOf = (node) => {
@@ -82,7 +82,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
                     return candidates.find(src => src.includes('/product/')) || candidates.find(src => !src.includes('/ts/upload/')) || candidates[0] || '';
                 };
 
-                // 1) THẺ SẢN PHẨM KIỂU CŨ
+                // 1) CLASSIC PRODUCT CARDS
                 document.querySelectorAll('[data-view-id=""product_list_item""], a.product-item, div.product-item').forEach(node => {
                     try {
                         const linkEl = node.tagName === 'A' ? node : node.querySelector('a');
@@ -120,13 +120,13 @@ namespace ePriTrackerBackend.Scraping.Tiki
                         }
                         if (originalPrice === 0) originalPrice = price;
 
-                        // Sản phẩm quảng cáo (Tiki Ads) có link theo dõi //tka.tiki.vn/pixel/... thay vì link sản phẩm → dựng lại từ mã
+                        // Sponsored products (Tiki Ads) link to a tracking URL //tka.tiki.vn/pixel/... instead of the product → rebuild it from the ID
                         const urlPath = idFromUrl(url) === id ? toPath(url) : 'product-p' + id + '.html';
                         if (id > 0 && name) items.push({ id, name, price, original_price: originalPrice, thumbnail_url: imageOf(node), url_path: urlPath });
                     } catch (e) { }
                 });
 
-                // 2) DỰ PHÒNG: link sản phẩm có giá
+                // 2) FALLBACK: product links that show a price
                 if (items.length === 0) {
                     document.querySelectorAll('a[href]').forEach(a => {
                         try {
@@ -134,7 +134,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
                             const id = idFromUrl(url);
                             if (!id || items.find(x => x.id === id) || !a.innerText.includes('₫')) return;
 
-                            // Giá: phần tử lá có '₫'; chữ gạch ngang = giá gốc
+                            // Price: a leaf element containing '₫'; struck-through text = original price
                             const priceEls = Array.from(a.querySelectorAll('*')).filter(el => el.children.length === 0 && el.textContent.includes('₫'));
                             const current = priceEls.filter(el => !isStrike(el)).map(el => parsePrice(el.textContent)).filter(v => v > 0);
                             const struck = priceEls.filter(isStrike).map(el => parsePrice(el.textContent)).filter(v => v > 0);
@@ -142,7 +142,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
                             if (!price) return;
                             const originalPrice = struck.find(v => v > price) || price;
 
-                            // Tên: h3 / title / alt ảnh / dòng chữ đầu không phải giá, % giảm, nhãn ngắn
+                            // Name: h3 / title / image alt / first text line that is not a price, discount % or short label
                             let name = (a.querySelector('h3')?.textContent || a.getAttribute('title') || '').trim();
                             if (!name) {
                                 const lines = a.innerText.split('\n').map(x => x.trim())
@@ -167,12 +167,12 @@ namespace ePriTrackerBackend.Scraping.Tiki
         private static async Task WaitForPageSettledAsync(IPage page)
         {
             try { await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded, new PageWaitForLoadStateOptions { Timeout = 10000 }); }
-            catch (Exception ex) when (ex is PlaywrightException or System.TimeoutException) { /* đọc được gì thì đọc */ }
-            await page.WaitForTimeoutAsync(1500); // để trang render xong danh sách sau khi tải lại
+            catch (Exception ex) when (ex is PlaywrightException or System.TimeoutException) { /* read whatever is available */ }
+            await page.WaitForTimeoutAsync(1500); // let the page finish rendering the list after a reload
         }
 
 
-        // Cập nhật Stealth Script sâu hơn
+        // Stealth script: hides common automation fingerprints
         private const string StealthScript = @"
             Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
             window.navigator.chrome = { runtime: {} };
@@ -193,9 +193,9 @@ namespace ePriTrackerBackend.Scraping.Tiki
         }
 
         /// <summary>
-        /// Trả về page dùng chung đã sẵn sàng (đã load Tiki, có cookie).
-        /// Page chỉ được "công bố" ra field _sharedPage SAU KHI khởi tạo xong hoàn toàn,
-        /// nên luồng khác không bao giờ thấy một page dở dang hoặc bị set null giữa chừng.
+        /// Returns the shared page once it is ready (Tiki loaded, cookies set).
+        /// The page is only "published" to the _sharedPage field AFTER initialization completes,
+        /// so other threads never see a half-initialized page or one being set to null.
         /// </summary>
         private async Task<IPage> GetReadyPageAsync()
         {
@@ -208,14 +208,14 @@ namespace ePriTrackerBackend.Scraping.Tiki
                 page = _sharedPage;
                 if (page != null && !page.IsClosed) return page;
 
-                _logger.LogInformation("[TikiBrowserService] Khởi tạo Playwright Singleton...");
+                _logger.LogInformation("[TikiBrowserService] Starting Playwright singleton...");
                 _playwright ??= await Playwright.CreateAsync();
 
                 if (_browser == null || !_browser.IsConnected)
                 {
                     if (_browser != null)
                     {
-                        try { await _browser.CloseAsync(); } catch { /* browser đã chết */ }
+                        try { await _browser.CloseAsync(); } catch { /* browser already dead */ }
                     }
 
                     _browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
@@ -235,10 +235,10 @@ namespace ePriTrackerBackend.Scraping.Tiki
                     _context = null;
                 }
 
-                // Đóng context cũ (nếu có) để không rò rỉ RAM mỗi lần khởi tạo lại
+                // Close the previous context (if any) so every re-initialization does not leak memory
                 if (_context != null)
                 {
-                    try { await _context.CloseAsync(); } catch { /* bỏ qua */ }
+                    try { await _context.CloseAsync(); } catch { /* ignore */ }
                     _context = null;
                 }
 
@@ -253,10 +253,10 @@ namespace ePriTrackerBackend.Scraping.Tiki
 
                 await context.AddInitScriptAsync(StealthScript);
 
-                // Dùng biến LOCAL trong suốt quá trình khởi tạo
+                // Use LOCAL variables during the whole initialization
                 var newPage = await context.NewPageAsync();
 
-                _logger.LogInformation("[TikiBrowserService] Đang lấy Session Tiki...");
+                _logger.LogInformation("[TikiBrowserService] Getting a Tiki session...");
                 await newPage.GotoAsync(TikiBaseUrl, new PageGotoOptions
                 {
                     WaitUntil = WaitUntilState.DOMContentLoaded,
@@ -265,11 +265,11 @@ namespace ePriTrackerBackend.Scraping.Tiki
 
                 await Task.Delay(2000);
 
-                // Chỉ công bố khi đã sẵn sàng hoàn toàn
+                // Publish only when fully ready
                 _context = context;
                 _sharedPage = newPage;
 
-                _logger.LogInformation("[TikiBrowserService] Đã sẵn sàng thao tác API ngầm!");
+                _logger.LogInformation("[TikiBrowserService] Ready to call the API from the browser.");
                 return newPage;
             }
             finally
@@ -279,8 +279,8 @@ namespace ePriTrackerBackend.Scraping.Tiki
         }
 
         /// <summary>
-        /// Huỷ page bị hỏng. Chỉ huỷ nếu field vẫn đang trỏ đúng page đó
-        /// (tránh trường hợp luồng khác đã khởi tạo page mới rồi lại bị luồng này xoá mất).
+        /// Disposes a broken page. Only if the field still points to that page
+        /// (another thread may already have created a new page, which must not be removed).
         /// </summary>
         private async Task ResetPageAsync(IPage brokenPage)
         {
@@ -293,7 +293,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
                 try { await brokenPage.CloseAsync(); }
                 catch (Exception closeEx)
                 {
-                    _logger.LogDebug(closeEx, "[TikiBrowserService] Bỏ qua lỗi khi cố đóng page đã hỏng.");
+                    _logger.LogDebug(closeEx, "[TikiBrowserService] Ignored an error while closing a broken page.");
                 }
             }
             finally
@@ -325,10 +325,10 @@ namespace ePriTrackerBackend.Scraping.Tiki
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "[TikiBrowserService] Lỗi khi fetch {Path}.", apiPath);
+                _logger.LogWarning(ex, "[TikiBrowserService] Error while fetching {Path}.", apiPath);
 
-                // Chỉ reset session khi page thật sự hỏng hoặc bị Tiki chặn.
-                // Lỗi 404/400 của MỘT sản phẩm không được phép giết page đang dùng chung cho cả batch.
+                // Reset the session only when the page is really broken or blocked by Tiki.
+                // A 404/400 for ONE product must not kill the page shared by the whole batch.
                 var msg = ex.Message ?? string.Empty;
                 bool sessionBroken = page.IsClosed
                     || msg.Contains("HTTP 403")
@@ -338,7 +338,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
 
                 if (sessionBroken)
                 {
-                    _logger.LogWarning("[TikiBrowserService] Session hỏng/bị chặn, sẽ khởi tạo lại ở lần gọi sau.");
+                    _logger.LogWarning("[TikiBrowserService] Session broken or blocked; it will be re-initialized on the next call.");
                     await ResetPageAsync(page);
                 }
 
@@ -348,7 +348,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
 
 
         // ==============================================================
-        // HÀM MỚI: QUÉT DOM BẰNG TRÌNH DUYỆT ẢO (DÀNH RIÊNG CHO SỰ KIỆN)
+        // Event pages: read the rendered DOM with the browser
         // ==============================================================
         public async Task<JsonElement> ScrapeEventPageAsync(string eventUrl)
         {
@@ -358,11 +358,11 @@ namespace ePriTrackerBackend.Scraping.Tiki
 
             try
             {
-                // Mở tab mới độc lập (cùng context/cookie) để không làm hỏng session API của tab chính
+                // Open a separate tab (same context/cookies) so the main tab's API session is not disturbed
                 eventPage = await sharedPage.Context.NewPageAsync();
 
 
-                // Chặn tải ảnh/video/css để tối đa tốc độ quét DOM
+                // Block images/media/CSS to make the DOM scan as fast as possible
                 await eventPage.RouteAsync("**/*", async route =>
                 {
                     var type = route.Request.ResourceType;
@@ -372,20 +372,20 @@ namespace ePriTrackerBackend.Scraping.Tiki
                         await route.ContinueAsync();
                 });
 
-                _logger.LogInformation("[TikiBrowserService] Trình duyệt ảo đang xâm nhập Landing Page: {Url}", eventUrl);
+                _logger.LogInformation("[TikiBrowserService] Opening event page: {Url}", eventUrl);
 
-                // Mở trang sự kiện
+                // Open the event page
                 await eventPage.GotoAsync(eventUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30000 });
 
-                // Cuộn + bấm "Xem thêm" để nạp thêm sản phẩm. Một số trang tự tải lại / chuyển trang giữa chừng
-                // ("Execution context was destroyed") → chờ trang ổn định rồi vẫn đọc sản phẩm đang có, không bỏ cả lượt.
+                // Scroll and click "Xem thêm" to load more products. Some pages reload / navigate mid-way
+                // ("Execution context was destroyed") → wait for the page to settle and still read the products shown, instead of dropping the run.
                 try
                 {
                     await eventPage.EvaluateAsync(ScrollAndExpandScript);
                 }
                 catch (PlaywrightException ex) when (IsNavigationError(ex))
                 {
-                    _logger.LogWarning("[TikiBrowserService] Trang tự chuyển/tải lại trong lúc cuộn, đọc sản phẩm hiện có: {Url}", eventUrl);
+                    _logger.LogWarning("[TikiBrowserService] Page reloaded or navigated while scrolling, reading the products shown: {Url}", eventUrl);
                     await WaitForPageSettledAsync(eventPage);
                 }
 
@@ -401,7 +401,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
                 }
 
                 int count = jsonResult.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array ? data.GetArrayLength() : 0;
-                _logger.LogInformation("[TikiBrowserService] Quét DOM xong: {Count} sản phẩm ({Url})", count, eventUrl);
+                _logger.LogInformation("[TikiBrowserService] DOM scan done: {Count} products ({Url})", count, eventUrl);
                 _metrics.RecordSuccess(FetchStrategyNames.Playwright);
                 _metrics.Record(new ScrapeRecord
                 {
@@ -412,14 +412,14 @@ namespace ePriTrackerBackend.Scraping.Tiki
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "[TikiBrowserService] Bóc tách DOM thất bại: {Url}", eventUrl);
+                _logger.LogError(ex, "[TikiBrowserService] DOM extraction failed: {Url}", eventUrl);
                 _metrics.RecordFailure();
                 _metrics.Record(new ScrapeRecord
                 {
                     Platform = TikiScraper.PlatformName, Operation = ScrapeOperations.Events, Success = false,
                     Duration = stopwatch.Elapsed, Target = eventUrl, Error = ex.Message
                 });
-                // Tạo JSON rỗng an toàn để hệ thống không sập
+                // Return a safe empty result so callers keep working
                 using var doc = JsonDocument.Parse("{ \"data\": [] }");
                 return doc.RootElement.Clone();
             }
@@ -427,7 +427,7 @@ namespace ePriTrackerBackend.Scraping.Tiki
             {
                 if (eventPage != null)
                 {
-                    try { await eventPage.CloseAsync(); } catch { /* page đã đóng */ } // Đóng tab dọn dẹp RAM
+                    try { await eventPage.CloseAsync(); } catch { /* page already closed */ } // close the tab to free memory
                 }
             }
         }

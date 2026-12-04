@@ -4,8 +4,8 @@ using HtmlAgilityPack;
 namespace ePriTrackerBackend.Scraping.Core
 {
     /// <summary>
-    /// Tìm khối JSON-LD schema.org "Product" của TRANG SẢN PHẨM trong HTML.
-    /// Trang danh mục cũng có khối Product nhưng offers là AggregateOffer (khoảng giá) → bị loại.
+    /// Finds the schema.org JSON-LD "Product" block of a PRODUCT PAGE in HTML.
+    /// Category pages also contain Product blocks, but their offers are AggregateOffer (price ranges) → ignored.
     /// </summary>
     public static class JsonLdProductReader
     {
@@ -15,7 +15,7 @@ namespace ePriTrackerBackend.Scraping.Core
             CommentHandling = JsonCommentHandling.Skip
         };
 
-        /// <returns>Khối Product có offers kiểu Offer; null nếu trang không có.</returns>
+        /// <returns>The Product block whose offers is an Offer; null when the page has none.</returns>
         public static JsonElement? FindProduct(string html)
         {
             if (string.IsNullOrWhiteSpace(html)) return null;
@@ -25,7 +25,7 @@ namespace ePriTrackerBackend.Scraping.Core
             return FindProduct(document);
         }
 
-        /// <returns>Khối Product có offers kiểu Offer; null nếu trang không có.</returns>
+        /// <returns>The Product block whose offers is an Offer; null when the page has none.</returns>
         public static JsonElement? FindProduct(HtmlDocument document)
         {
             var scripts = document.DocumentNode.SelectNodes("//script[@type='application/ld+json']");
@@ -35,7 +35,7 @@ namespace ePriTrackerBackend.Scraping.Core
             {
                 JsonDocument json;
                 try { json = JsonDocument.Parse(script.InnerText, ParseOptions); }
-                catch (JsonException) { continue; } // một khối JSON hỏng không làm hỏng cả trang
+                catch (JsonException) { continue; } // one broken JSON block must not break the whole page
 
                 using (json)
                 {
@@ -50,7 +50,7 @@ namespace ePriTrackerBackend.Scraping.Core
             return null;
         }
 
-        /// <summary>offers có thể là object hoặc mảng – lấy phần tử đầu.</summary>
+        /// <summary>offers may be an object or an array – returns the first item.</summary>
         public static JsonElement? FirstOffer(JsonElement product)
         {
             if (product.ValueKind != JsonValueKind.Object || !product.TryGetProperty("offers", out var offers)) return null;
@@ -63,7 +63,7 @@ namespace ePriTrackerBackend.Scraping.Core
             return null;
         }
 
-        // Gốc JSON-LD có thể là object, mảng, hoặc object chứa "@graph"
+        // The JSON-LD root may be an object, an array, or an object containing "@graph"
         private static IEnumerable<JsonElement> Flatten(JsonElement root)
         {
             if (root.ValueKind == JsonValueKind.Array)
@@ -80,7 +80,7 @@ namespace ePriTrackerBackend.Scraping.Core
             }
         }
 
-        // "@type" có thể là chuỗi hoặc mảng chuỗi
+        // "@type" may be a string or an array of strings
         private static bool HasType(JsonElement node, string type)
         {
             if (node.ValueKind != JsonValueKind.Object || !node.TryGetProperty("@type", out var t)) return false;

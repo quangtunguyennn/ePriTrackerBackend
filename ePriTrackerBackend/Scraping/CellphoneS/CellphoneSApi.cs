@@ -4,34 +4,34 @@ using System.Text.Json;
 namespace ePriTrackerBackend.Scraping.CellphoneS
 {
     /// <summary>
-    /// GraphQL NỘI BỘ mà website CellphoneS dùng (host api.cellphones.com.vn – không có robots.txt).
-    /// API không công bố nên có thể đổi bất cứ lúc nào: mọi nơi dùng đều có đường dự phòng
-    /// (gợi ý: bỏ qua sàn; sự kiện: render trang chủ; giá: đọc JSON-LD trang sản phẩm).
-    /// Chung giới hạn tốc độ với trang web CellphoneS (Scraping:Platforms:CellphoneS:MinIntervalMs).
+    /// The INTERNAL GraphQL API used by the CellphoneS website (host api.cellphones.com.vn – no robots.txt).
+    /// Undocumented, so it can change at any time: every caller has a fallback
+    /// (suggestions: skip the platform; events: render the home page; prices: read the product page JSON-LD).
+    /// Shares the rate limit with the CellphoneS website (Scraping:Platforms:CellphoneS:MinIntervalMs).
     /// </summary>
     public interface ICellphoneSApi
     {
-        /// <summary>Ô tìm kiếm của website (tối đa ~5 kết quả, xếp theo độ liên quan).</summary>
+        /// <summary>The website search box (at most ~5 results, ordered by relevance).</summary>
         Task<IReadOnlyList<CellphoneSApiProduct>> QuickSearchAsync(string terms, CancellationToken cancellationToken = default);
 
-        /// <summary>Mã các nhóm flash sale đang bày trên trang chủ.</summary>
+        /// <summary>IDs of the flash sale groups shown on the home page.</summary>
         Task<IReadOnlyList<string>> GetHomeFlashSaleGroupUdsAsync(CancellationToken cancellationToken = default);
 
-        /// <returns>null nếu không có nhóm này.</returns>
+        /// <returns>null when the group does not exist.</returns>
         Task<CellphoneSFlashSaleGroup> GetFlashSaleGroupAsync(string groupUd, CancellationToken cancellationToken = default);
 
         Task<IReadOnlyList<CellphoneSFlashSaleSlot>> GetFlashSaleSlotsAsync(int programId, CancellationToken cancellationToken = default);
 
-        /// <summary>Các nhóm hot sale trên trang chủ (tab "BẮT NHỊP SĂN DEAL", "HOT SALE CUỐI TUẦN").</summary>
+        /// <summary>Hot sale groups on the home page (tabs such as "BẮT NHỊP SĂN DEAL", "HOT SALE CUỐI TUẦN").</summary>
         Task<IReadOnlyList<CellphoneSHotSaleGroupRef>> GetHomeHotSaleGroupsAsync(CancellationToken cancellationToken = default);
 
-        /// <returns>null nếu không có nhóm này.</returns>
+        /// <returns>null when the group does not exist.</returns>
         Task<CellphoneSSaleOffGroup> GetSaleOffGroupAsync(string groupUd, CancellationToken cancellationToken = default);
 
-        /// <summary>Link, giá đang bán, giá gốc của nhiều sản phẩm trong MỘT request.</summary>
+        /// <summary>Links, selling prices and original prices of many products in ONE request.</summary>
         Task<IReadOnlyList<CellphoneSApiProduct>> GetProductsByIdsAsync(IReadOnlyCollection<long> productIds, CancellationToken cancellationToken = default);
 
-        /// <summary>Mã sản phẩm CellphoneS của một link. Không phải trang sản phẩm → null.</summary>
+        /// <summary>CellphoneS product ID of a link. Not a product page → null.</summary>
         Task<long?> GetProductIdByUrlAsync(string productUrl, CancellationToken cancellationToken = default);
     }
 
@@ -40,7 +40,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
         public const string HttpClientName = "CellphoneS.Api";
         public const string BaseAddress = "https://api.cellphones.com.vn/";
 
-        /// <summary>Tỉnh mặc định của website (TP.HCM) – giá có thể khác theo tỉnh.</summary>
+        /// <summary>The website's default province (Ho Chi Minh City) – prices may differ per province.</summary>
         public const int ProvinceId = 30;
 
         private const string SearchPath = "graphql-search/v2/graphql/query";
@@ -102,7 +102,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             return CellphoneSApiParser.ParseHomeHotSaleGroups(json.RootElement);
         }
 
-        // Cùng truy vấn trang chủ dùng cho tab hot sale (ghi lại 01/11/2026); host v2 như truy vấn sản phẩm
+        // Same home page query used by the hot sale tab (recorded 01/11/2026); v2 host like the product query
         public async Task<CellphoneSSaleOffGroup> GetSaleOffGroupAsync(string groupUd, CancellationToken cancellationToken = default)
         {
             string query = $@"query GetSaleOffGroup {{ sale_off_group(product_group_ud: {Literal(groupUd)}) {{
@@ -141,7 +141,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             using var content = new StringContent(JsonSerializer.Serialize(new { query, variables = new { } }), Encoding.UTF8, "application/json");
             using var response = await client.PostAsync(path, content, cancellationToken);
 
-            // 422 = GraphQL không hợp lệ (API đổi schema) → vẫn đọc body để báo lỗi rõ ràng
+            // 422 = invalid GraphQL (schema changed) → still read the body to report a clear error
             if (!response.IsSuccessStatusCode && (int)response.StatusCode != 422)
                 response.EnsureSuccessStatusCode();
 
@@ -149,7 +149,7 @@ namespace ePriTrackerBackend.Scraping.CellphoneS
             return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
         }
 
-        // Chuỗi trong GraphQL dùng cùng quy tắc escape với JSON → không bị chèn câu truy vấn qua từ khoá tìm kiếm
+        // GraphQL strings use the same escaping rules as JSON → search keywords cannot inject into the query
         private static string Literal(string value) => JsonSerializer.Serialize(value ?? "");
     }
 }
