@@ -12,6 +12,13 @@ namespace ePriTrackerBackend.Models.DTOs
         public string ProductName { get; set; }
         public string ProductLink { get; set; }
         public string ImageURL { get; set; }
+
+        /// <summary>Ảnh gallery (URL trên CDN của sàn). Rỗng khi chưa cào được – FE dùng ImageURL.</summary>
+        public List<string> ImageUrls { get; set; } = new();
+
+        /// <summary>"Tính năng nổi bật" của sàn. Rỗng khi sàn không có.</summary>
+        public List<string> Highlights { get; set; } = new();
+
         public string Description { get; set; }
         public decimal? LatestPrice { get; set; }
         public DateTime? AddedAt { get; set; }
@@ -37,6 +44,8 @@ namespace ePriTrackerBackend.Models.DTOs
             ProductName = product.ProductName,
             ProductLink = product.ProductLink,
             ImageURL = product.ImageURL,
+            ImageUrls = product.ImageUrls ?? new List<string>(),
+            Highlights = product.Highlights ?? new List<string>(),
             Description = product.Description,
             LatestPrice = product.LatestPrice,
             AddedAt = product.AddedAt,

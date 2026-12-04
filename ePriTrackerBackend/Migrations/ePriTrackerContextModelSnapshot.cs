@@ -500,8 +500,14 @@ namespace ePriTrackerBackend.Migrations
                     b.Property<DateTimeOffset?>("FirstNotFoundAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("Highlights")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("ImageURL")
                         .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ImageUrls")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<bool>("IsDelisted")

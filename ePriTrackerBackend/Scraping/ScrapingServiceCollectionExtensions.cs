@@ -82,7 +82,12 @@ namespace ePriTrackerBackend.Scraping
                 new IFetchStrategy[]
                 {
                     new HtmlJsonLdFetchStrategy(sp.GetRequiredService<IHttpClientFactory>(), CellphoneSScraper.PlatformName,
-                        new Dictionary<string, string> { [CellphoneSScraper.DescriptionHtmlField] = CellphoneSScraper.DescriptionXPath })
+                        new Dictionary<string, string> { [CellphoneSScraper.DescriptionHtmlField] = CellphoneSScraper.DescriptionXPath },
+                        new Dictionary<string, HtmlListField>
+                        {
+                            [CellphoneSScraper.GalleryField] = CellphoneSScraper.GalleryList,
+                            [CellphoneSScraper.HighlightsField] = CellphoneSScraper.HighlightsList
+                        })
                 },
                 sp.GetRequiredService<IScraperMetrics>(),
                 sp.GetRequiredService<ILogger<HybridFetcher>>(),

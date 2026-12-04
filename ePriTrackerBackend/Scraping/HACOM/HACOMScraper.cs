@@ -82,6 +82,7 @@ namespace ePriTrackerBackend.Scraping.Hacom
                 Name = GetString(product, "name"),
                 Price = offer is JsonElement o ? ParsePrice(o) : null,
                 ImageUrl = GetImage(product),
+                ImageUrls = ProductGallery.NormalizeImages(ProductGallery.JsonLdImages(product)),
                 Description = GetString(product, DescriptionHtmlField) ?? GetString(product, "description"),
                 Url = url,
                 IsAvailable = offer is JsonElement a ? ParseAvailability(GetString(a, "availability")) : null
