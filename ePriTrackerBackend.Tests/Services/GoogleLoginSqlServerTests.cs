@@ -100,7 +100,7 @@ namespace ePriTrackerBackend.Tests.Services
                 }
 
                 var outcomes = await Task.WhenAll(Verify(), Verify());
-                var successful = Assert.Single(outcomes.Where(x => x?.Status == GoogleLoginStatus.Success));
+                var successful = Assert.Single(outcomes, x => x?.Status == GoogleLoginStatus.Success);
                 Assert.False(string.IsNullOrWhiteSpace(successful!.Login.Token));
                 Assert.Equal(new[] { "User" }, successful.Login.Roles);
                 Assert.All(outcomes, x => Assert.True(x?.Status == GoogleLoginStatus.Success || x?.Status == GoogleLoginStatus.ChallengeExpired || x == null));
@@ -150,14 +150,14 @@ namespace ePriTrackerBackend.Tests.Services
                 }
 
                 var passwordOutcomes = await Task.WhenAll(AddPassword("FirstPassword123"), AddPassword("SecondPassword123"));
-                Assert.Single(passwordOutcomes.Where(x => x == PasswordSetupStatus.Success));
+                Assert.Single(passwordOutcomes, x => x == PasswordSetupStatus.Success);
                 Assert.All(passwordOutcomes, x => Assert.True(x == PasswordSetupStatus.Success || x == PasswordSetupStatus.AlreadyHasPassword || x == null));
                 await using (var passwordCheck = new ePriTrackerContext(options))
                 {
                     var stored = await passwordCheck.User.SingleAsync();
                     var verifier = new PasswordService();
                     var checks = new[] { verifier.Verify(stored, "FirstPassword123"), verifier.Verify(stored, "SecondPassword123") };
-                    Assert.Single(checks.Where(x => x != PasswordCheckResult.Failed));
+                    Assert.Single(checks, x => x != PasswordCheckResult.Failed);
                     Assert.True((await passwordCheck.PasswordSetupChallenge.SingleAsync()).Consumed);
                 }
 

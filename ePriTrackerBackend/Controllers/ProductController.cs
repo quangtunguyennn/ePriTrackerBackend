@@ -48,7 +48,7 @@ namespace ePriTrackerBackend.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = ClientErrors.MessageFor(ex, HttpContext) });
             }
         }
 
@@ -129,7 +129,7 @@ namespace ePriTrackerBackend.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = ClientErrors.MessageFor(ex, HttpContext) });
             }
         }
 
@@ -155,7 +155,7 @@ namespace ePriTrackerBackend.Controllers
             catch (Exception ex)
             {
                 // Business errors (e.g. "product does not exist")
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = ClientErrors.MessageFor(ex, HttpContext) });
             }
         }
 
@@ -194,7 +194,7 @@ namespace ePriTrackerBackend.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = ClientErrors.MessageFor(ex, HttpContext) });
             }
         }
 

@@ -21,11 +21,13 @@ namespace ePriTrackerBackend.Controllers
         private readonly IPasswordChangeService _passwordChange;
         private readonly IConfiguration _configuration;
         private readonly ILogger<AuthController> _logger;
+        private readonly ILoginAttemptTracker _loginAttempts;
 
         public AuthController(IAuthService authService, IEmailVerificationService verification, IGoogleLoginService google,
             IPasswordSetupService passwordSetup, IPasswordChangeService passwordChange,
-            IConfiguration configuration, ILogger<AuthController> logger)
+            IConfiguration configuration, ILogger<AuthController> logger, ILoginAttemptTracker loginAttempts = null)
         {
+            _loginAttempts = loginAttempts ?? new LoginAttemptTracker();
             _authService = authService;
             _verification = verification;
             _google = google;
@@ -39,11 +41,20 @@ namespace ePriTrackerBackend.Controllers
         [EnableRateLimiting("auth")]
         public async Task<IActionResult> Login([FromBody] LoginRequestDTO request)
         {
+            // Too many failed attempts on this account → refuse without checking the password (even a correct one)
+            if (_loginAttempts.IsLockedOut(request.Email, out _))
+                return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "Too many failed sign-in attempts. Please try again later." });
+
             var result = await _authService.LoginAsync(request.Email, request.Password);
 
             if (result == null)
+            {
+                if (_loginAttempts.RecordFailure(request.Email))
+                    _logger.LogWarning("Sign-in locked for {Minutes} minutes after {Count} failed attempts.", LoginAttemptTracker.LockoutDuration.TotalMinutes, LoginAttemptTracker.MaxFailures);
                 return Unauthorized(new { message = "Invalid email or password." });
+            }
 
+            _loginAttempts.Reset(request.Email);
             return Ok(new
             {
                 token = result.Token,

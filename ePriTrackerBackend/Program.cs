@@ -63,15 +63,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     };
 });
 
-builder.Services.AddCors(options =>
-{
-    options.AddPolicy("AllowAll", policy =>
-    {
-        policy.AllowAnyOrigin()
-              .AllowAnyHeader()
-              .AllowAnyMethod();
-    });
-});
+// Only the configured frontend origins may call the API from a browser (see CorsConfiguration)
+builder.Services.AddFrontendCors(builder.Configuration, builder.Environment);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -156,9 +149,14 @@ if (app.Environment.IsDevelopment())
     app.UseSwagger();
     app.UseSwaggerUI();
 }
+else
+{
+    // Browsers remember to use HTTPS only for this site (served behind HTTPS on the server)
+    app.UseHsts();
+}
 
 app.UseHttpsRedirection();
-app.UseCors("AllowAll");
+app.UseCors(CorsConfiguration.PolicyName);
 app.UseRateLimiter();
 
 // Request text language (UICulture) comes from the Accept-Language header (sent by the FE EN | VI switch); unknown/missing → English.
@@ -175,8 +173,10 @@ app.UseRequestLocalization(new RequestLocalizationOptions
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Hangfire dashboard (URL: https://localhost:<port>/hangfire)
-app.UseHangfireDashboard();
+// Hangfire dashboard (URL: https://localhost:<port>/hangfire) – dev machines only. Its default filter trusts "local" requests,
+// and behind a reverse proxy every request looks local, so it is not exposed on servers (the Admin page shows the job status).
+if (app.Environment.IsDevelopment())
+    app.UseHangfireDashboard();
 
 // ==========================================
 // 7. TIME ZONE & HANGFIRE JOBS
@@ -196,8 +196,13 @@ catch (TimeZoneNotFoundException)
 var utcNow = DateTimeOffset.UtcNow;
 var startTime = TimeZoneInfo.ConvertTime(utcNow, vietnamTz);
 
+// Job registration goes through the DI services, not the static RecurringJob/BackgroundJob API: the static API only works
+// once something has set JobStorage.Current (the dashboard did that), and the dashboard is off on servers.
+var recurringJobs = app.Services.GetRequiredService<IRecurringJobManager>();
+var backgroundJobs = app.Services.GetRequiredService<IBackgroundJobClient>();
+
 // 1. Adaptive price job by tier (picks the batch of due products every minute)
-RecurringJob.AddOrUpdate<IPriceCrawlerWorker>(
+recurringJobs.AddOrUpdate<IPriceCrawlerWorker>(
     "adaptive-price-crawler-job",
     worker => worker.ProcessPendingProductsAsync(CancellationToken.None),
     Cron.Minutely(),
@@ -206,26 +211,26 @@ RecurringJob.AddOrUpdate<IPriceCrawlerWorker>(
 
 // 2. Removed legacy jobs – delete them from the Hangfire DB of any machine that still has them (class deleted → "Could not load type" on every run):
 //    prices: replaced by the tier job above; suggestions: scraped when the user opens the detail page (SuggestionService), not in the background
-RecurringJob.RemoveIfExists("update-prices-job");
-RecurringJob.RemoveIfExists("update-suggestions-job");
+recurringJobs.RemoveIfExists("update-prices-job");
+recurringJobs.RemoveIfExists("update-suggestions-job");
 
 // 3. Event cache
-RecurringJob.AddOrUpdate<IEventCacheService>(
+recurringJobs.AddOrUpdate<IEventCacheService>(
     "refresh-event-cache-job",
     service => service.RefreshLiveEventProductsCacheAsync(),
     "*/30 * * * *",
     new RecurringJobOptions { TimeZone = vietnamTz }
 );
-BackgroundJob.Enqueue<IEventCacheService>(service => service.RefreshLiveEventProductsCacheAsync());
+backgroundJobs.Enqueue<IEventCacheService>(service => service.RefreshLiveEventProductsCacheAsync());
 
 // 4. Auto-published event sync
-RecurringJob.AddOrUpdate<IAutoEventSyncService>(
+recurringJobs.AddOrUpdate<IAutoEventSyncService>(
     "sync-auto-events-job",
     service => service.SyncAllAsync(CancellationToken.None),
     "*/15 * * * *",
     new RecurringJobOptions { TimeZone = vietnamTz }
 );
-BackgroundJob.Enqueue<IAutoEventSyncService>(service => service.SyncAllAsync(CancellationToken.None));
+backgroundJobs.Enqueue<IAutoEventSyncService>(service => service.SyncAllAsync(CancellationToken.None));
 
 app.MapControllers();
 app.MapHub<NotificationHub>(NotificationHub.Path);

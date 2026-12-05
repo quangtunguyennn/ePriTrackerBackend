@@ -42,6 +42,7 @@ namespace ePriTrackerBackend.Extensions
             services.AddSingleton<IPasswordService, PasswordService>();
             services.AddSingleton<IJwtTokenService, JwtTokenService>();
             services.AddScoped<IAuthService, AuthService>();
+            services.AddSingleton<ILoginAttemptTracker>(_ => new LoginAttemptTracker()); // per-account lockout, state shared by every request
             services.AddScoped<IEmailVerificationService, EmailVerificationService>();
             services.AddScoped<IGoogleLoginService, GoogleLoginService>();
             services.AddScoped<IPasswordSetupService, PasswordSetupService>();

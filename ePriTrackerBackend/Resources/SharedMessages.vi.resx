@@ -8,6 +8,12 @@
   <data name="Product not found." xml:space="preserve">
     <value>Không tìm thấy sản phẩm.</value>
   </data>
+  <data name="Too many failed sign-in attempts. Please try again later." xml:space="preserve">
+    <value>Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau.</value>
+  </data>
+  <data name="Something went wrong. Please try again later." xml:space="preserve">
+    <value>Đã xảy ra lỗi. Vui lòng thử lại sau.</value>
+  </data>
   <data name="User not found." xml:space="preserve">
     <value>Không tìm thấy người dùng.</value>
   </data>
