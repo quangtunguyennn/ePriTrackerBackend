@@ -11,7 +11,7 @@ namespace ePriTrackerBackend.Services.Blog;
 /// </summary>
 public sealed class CachedBlogService(BlogService inner, IMemoryCache cache) : IBlogService
 {
-    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan Lifetime = TimeSpan.FromHours(1);   // every write drops the cache at once – this only bounds changes made outside the app
 
     // Part of every key: incrementing it makes all older entries unreachable (they expire on their own)
     private static long _generation;

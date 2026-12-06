@@ -24,7 +24,7 @@ public static class ActiveUserJwtValidation
             .Select(u => new UserSessionState(u.IsActive, u.CredentialVersion))
             .FirstOrDefaultAsync(ct);
 
-        // Cached for a few seconds (deactivation and password changes invalidate it at once); without the cache service, read the DB
+        // Cached for a few minutes (deactivation and password changes invalidate it at once); without the cache service, read the DB
         var cache = services.GetService<IUserSessionStateCache>();
         var user = cache != null
             ? await cache.GetAsync(userId, Load, context.HttpContext.RequestAborted)

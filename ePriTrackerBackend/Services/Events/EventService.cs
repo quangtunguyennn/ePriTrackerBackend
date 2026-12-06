@@ -111,11 +111,11 @@ namespace ePriTrackerBackend.Services.Events
         public static string LiveProductsCacheKey(Guid eventId) => $"EventProducts_{eventId}";
 
         /// <summary>
-        /// Visible events (the public events page – the most visited anonymous endpoint). Kept for <see cref="PublishedEventsCacheDuration"/>
+        /// Visible events (the public events page – the most visited anonymous endpoint). Kept for <see cref="PublishedEventsCacheDuration"/> (a safety net for changes made outside the app, e.g. directly in the DB)
         /// and removed at once whenever events change (<see cref="InvalidatePublishedEvents"/>); expiry by EndsAt is still applied on every read.
         /// </summary>
         public const string PublishedEventsCacheKey = "PublishedEvents";
-        public static readonly TimeSpan PublishedEventsCacheDuration = TimeSpan.FromMinutes(1);
+        public static readonly TimeSpan PublishedEventsCacheDuration = TimeSpan.FromMinutes(10);
 
         /// <summary>Call after any change to the Event table (publish, hide, delete, auto sync).</summary>
         public static void InvalidatePublishedEvents(IMemoryCache cache) => cache.Remove(PublishedEventsCacheKey);

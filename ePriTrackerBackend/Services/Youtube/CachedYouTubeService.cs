@@ -11,7 +11,7 @@ namespace ePriTrackerBackend.Services.YouTube
     /// </summary>
     public sealed class CachedYouTubeService : IYouTubeService
     {
-        public static readonly TimeSpan Lifetime = TimeSpan.FromDays(3);
+        public static readonly TimeSpan Lifetime = TimeSpan.FromDays(7);
 
         private readonly IYouTubeService _inner;
         private readonly IMemoryCache _cache;

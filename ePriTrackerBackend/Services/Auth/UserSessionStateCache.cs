@@ -20,7 +20,7 @@ namespace ePriTrackerBackend.Services.Auth
 
     public sealed class UserSessionStateCache : IUserSessionStateCache
     {
-        public static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(30);
+        public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);   // deactivation / password change invalidate at once; this bounds changes made outside the app
 
         private readonly IMemoryCache _cache;
 
