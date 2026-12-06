@@ -1,4 +1,5 @@
 ﻿using ePriTrackerBackend.Models.Entities;
+using System.Collections.Concurrent;
 using ePriTrackerBackend.Repositories;
 using ePriTrackerBackend.Scraping.Abstractions;
 using ePriTrackerBackend.Scraping.Core;
@@ -26,7 +27,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
     public class PriceCrawlerWorker : IPriceCrawlerWorker
     {
         private const int BatchSize = 50;
-        private const int FetchChunkSize = 5; // single scrapes in parallel (per-platform rate limits live in the HttpClient layer)
+        private const int SaveEvery = 10; // products applied between two saves (progress and notifications are not held until the end of the run)
         private static readonly TimeSpan RetryAfterError = TimeSpan.FromMinutes(30);
 
         /// <summary>
@@ -98,112 +99,144 @@ namespace ePriTrackerBackend.Services.PriceCronJob
             var batchResults = await FetchBatchPricesAsync(products, cancellationToken);
 
             int priceChanges = 0, priceDrops = 0, outOfStock = 0, failed = 0, notFound = 0, delisted = 0, paused = 0;
-            var chunks = products.Chunk(FetchChunkSize).ToList();
 
-            for (int c = 0; c < chunks.Count; c++)
+            // Single fetches: one queue per platform. Each platform goes through its products one after another at its own pace
+            // (the per-platform rate limit lives in the HttpClient layer), and the platforms run at the same time – a slow platform
+            // (e.g. HACOM, 3 s between requests) no longer holds the others back. As soon as a platform is paused for blocking us,
+            // its queue stops sending and the remaining products are rescheduled after the pause.
+            var pausedUntil = new ConcurrentDictionary<Guid, DateTimeOffset>();
+            var fetched = new ConcurrentDictionary<Guid, (ScrapedProduct Product, bool NotFound, bool Blocked)>();
+            var queues = products
+                .Where(p => !batchResults.ContainsKey(p.ProductId))
+                .GroupBy(p => PlatformOf(p.ProductLink) ?? "");
+            await Task.WhenAll(queues.Select(async queue =>
             {
-                var chunk = chunks[c];
-                // Platform paused because it keeps blocking (403/429) → send no request, reschedule after the pause
-                var pausedUntil = new Dictionary<Guid, DateTimeOffset>();
-                foreach (var product in chunk.Where(p => !batchResults.ContainsKey(p.ProductId)))
+                foreach (var product in queue)
                 {
-                    if (_blocks.IsPaused(PlatformOf(product.ProductLink), out var until)) pausedUntil[product.ProductId] = until;
+                    if (_blocks.IsPaused(queue.Key, out var until))
+                    {
+                        pausedUntil[product.ProductId] = until;
+                        continue;
+                    }
+                    fetched[product.ProductId] = await FetchCurrentAsync(product.ProductLink, cancellationToken);
+                }
+            }));
+
+            // Apply the results (one DbContext → sequential), saving every SaveEvery products so progress and notifications are not held back
+            _firstPrices.Clear();
+            var now = GetNowVn();
+            int sinceSave = 0;
+
+            foreach (var product in products)
+            {
+                if (pausedUntil.TryGetValue(product.ProductId, out var resumeAt))
+                {
+                    product.NextCrawlAt = ToVietnamTime(resumeAt); // keep the price; counts neither as an error nor as "gone from the platform"
+                    paused++;
+                }
+                else
+                {
+                    var result = await ApplyOneAsync(product, batchResults, fetched, now);
+                    switch (result)
+                    {
+                        case ApplyResult.NotFound: notFound++; break;
+                        case ApplyResult.Delisted: notFound++; delisted++; break;
+                        case ApplyResult.Failed: failed++; break;
+                        case ApplyResult.PriceChanged: priceChanges++; break;
+                        case ApplyResult.PriceDropped: priceChanges++; priceDrops++; break;
+                    }
+                    if (result is not (ApplyResult.NotFound or ApplyResult.Delisted or ApplyResult.Failed) && !product.IsInStock) outOfStock++;
                 }
 
-                var toFetch = chunk.Where(p => !batchResults.ContainsKey(p.ProductId) && !pausedUntil.ContainsKey(p.ProductId)).ToList();
-                var fetched = (await Task.WhenAll(toFetch.Select(async product => (product.ProductId, Result: await FetchCurrentAsync(product.ProductLink, cancellationToken)))))
-                    .ToDictionary(x => x.ProductId, x => x.Result);
-
-                _firstPrices.Clear();
-                var now = GetNowVn();
-
-                foreach (var product in chunk)
+                if (++sinceSave >= SaveEvery)
                 {
-                    if (pausedUntil.TryGetValue(product.ProductId, out var resumeAt))
-                    {
-                        product.NextCrawlAt = ToVietnamTime(resumeAt); // keep the price; counts neither as an error nor as "gone from the platform"
-                        paused++;
-                        continue;
-                    }
-
-                    ScrapedProduct scraped;
-                    bool pageNotFound = false, blocked = false;
-                    if (batchResults.TryGetValue(product.ProductId, out var batch))
-                    {
-                        scraped = batch.Product;
-                        if (!string.IsNullOrEmpty(batch.PlatformProductId) && batch.PlatformProductId != product.PlatformProductId)
-                            product.PlatformProductId = batch.PlatformProductId; // no lookup needed next time
-                    }
-                    else
-                    {
-                        (scraped, pageNotFound, blocked) = fetched.GetValueOrDefault(product.ProductId);
-                    }
-
-                    // The platform says the page is gone (404/410) → count one more check, keep the price
-                    if (pageNotFound)
-                    {
-                        notFound++;
-                        if (await RegisterNotFoundAsync(product, now)) delisted++;
-                        continue;
-                    }
-
-                    // Network error / blocked / unsupported platform → keep the price, do not conclude out of stock; reschedule so it does not take a slot every minute
-                    if (scraped == null)
-                    {
-                        // Blocked and the platform was just paused → reschedule exactly when the pause ends instead of 30 minutes
-                        product.NextCrawlAt = blocked && _blocks.IsPaused(PlatformOf(product.ProductLink), out var blockedUntil)
-                            ? ToVietnamTime(blockedUntil)
-                            : now.Add(RetryAfterError);
-                        failed++;
-                        continue;
-                    }
-
-                    product.LastCheckedAt = now; // data was fetched from the platform (even if the price did not change) – the Admin page uses this to count "not scraped for a long time"
-                    decimal oldPrice = product.LatestPrice ?? 0;
-                    var outcome = ApplyScrapeResult(product, scraped, now);
-                    ApplyDescription(product, scraped); // batch results have no description → keep the old one
-                    ApplyGallery(product, scraped);     // batch results have no images/key features → keep the old ones
-
-                    if (outcome == ScrapeOutcome.PriceChanged)
-                    {
-                        priceChanges++;
-                        if (oldPrice > 0 && product.LatestPrice < oldPrice)
-                        {
-                            priceDrops++;
-                            await _notifications.ProcessPriceDropNotificationsAsync(product, product.LatestPrice.Value);
-                        }
-                    }
-                    if (!product.IsInStock) outOfStock++;
-
-                    // Tiki "discontinued": the page still exists (already marked out of stock above) but counts as one "gone from the platform" check
-                    if (scraped.IsDiscontinued)
-                    {
-                        notFound++;
-                        if (await RegisterNotFoundAsync(product, now)) delisted++;
-                        continue;
-                    }
-
-                    ResetNotFound(product);
-                    ScheduleNextCrawl(product, now);
+                    await SaveProgressAsync();
+                    sinceSave = 0;
                 }
-
-                // Always save: even if the price did not change, the schedule (NextCrawlAt) did
-                await _unitOfWork.SaveChangesAsync();
-                // The notification is in the DB → push a realtime signal so the browser bell updates immediately
-                await _notifications.PublishPendingAsync();
-
-                // Product added while out of stock just got its first price → that is the initial price for everyone tracking it
-                foreach (var (productId, price) in _firstPrices)
-                    await _trackedItems.FillMissingInitialPriceAsync(productId, price);
-
-                // Random delay between groups to avoid triggering the WAF – only when this group sent single requests and more groups remain
-                if (toFetch.Count > 0 && c < chunks.Count - 1)
-                    await Task.Delay(Random.Shared.Next(1500, 3000), cancellationToken);
             }
+            if (sinceSave > 0) await SaveProgressAsync();
 
             _logger.LogInformation(
                 "✅ [CRAWLER FINISHED] {Total} products ({Batched} via batch) in {Seconds:F1}s: {Changed} price changes, {Drops} price drops, {OutOfStock} out of stock, {Failed} failed, {NotFound} gone from the platform ({Delisted} just flagged), {Paused} postponed because the platform is blocking.",
                 products.Count, batchResults.Count, (GetNowVn() - startedAt).TotalSeconds, priceChanges, priceDrops, outOfStock, failed, notFound, delisted, paused);
+        }
+
+        private enum ApplyResult { Unchanged, PriceChanged, PriceDropped, NotFound, Delisted, Failed }
+
+        /// <summary>Applies the batch or single-fetch result of one product (same rules as before the per-platform queues).</summary>
+        private async Task<ApplyResult> ApplyOneAsync(
+            Product product,
+            IReadOnlyDictionary<Guid, BatchPriceResult> batchResults,
+            IReadOnlyDictionary<Guid, (ScrapedProduct Product, bool NotFound, bool Blocked)> fetched,
+            DateTimeOffset now)
+        {
+            ScrapedProduct scraped;
+            bool pageNotFound = false, blocked = false;
+            if (batchResults.TryGetValue(product.ProductId, out var batch))
+            {
+                scraped = batch.Product;
+                if (!string.IsNullOrEmpty(batch.PlatformProductId) && batch.PlatformProductId != product.PlatformProductId)
+                    product.PlatformProductId = batch.PlatformProductId; // no lookup needed next time
+            }
+            else
+            {
+                (scraped, pageNotFound, blocked) = fetched.GetValueOrDefault(product.ProductId);
+            }
+
+            // The platform says the page is gone (404/410) → count one more check, keep the price
+            if (pageNotFound)
+                return await RegisterNotFoundAsync(product, now) ? ApplyResult.Delisted : ApplyResult.NotFound;
+
+            // Network error / blocked / unsupported platform → keep the price, do not conclude out of stock; reschedule so it does not take a slot every minute
+            if (scraped == null)
+            {
+                // Blocked and the platform was just paused → reschedule exactly when the pause ends instead of 30 minutes
+                product.NextCrawlAt = blocked && _blocks.IsPaused(PlatformOf(product.ProductLink), out var blockedUntil)
+                    ? ToVietnamTime(blockedUntil)
+                    : now.Add(RetryAfterError);
+                return ApplyResult.Failed;
+            }
+
+            product.LastCheckedAt = now; // data was fetched from the platform (even if the price did not change) – the Admin page uses this to count "not scraped for a long time"
+            decimal oldPrice = product.LatestPrice ?? 0;
+            var outcome = ApplyScrapeResult(product, scraped, now);
+            ApplyDescription(product, scraped); // batch results have no description → keep the old one
+            ApplyGallery(product, scraped);     // batch results have no images/key features → keep the old ones
+
+            var result = ApplyResult.Unchanged;
+            if (outcome == ScrapeOutcome.PriceChanged)
+            {
+                result = ApplyResult.PriceChanged;
+                if (oldPrice > 0 && product.LatestPrice < oldPrice)
+                {
+                    result = ApplyResult.PriceDropped;
+                    await _notifications.ProcessPriceDropNotificationsAsync(product, product.LatestPrice.Value);
+                }
+            }
+
+            // Tiki "discontinued": the page still exists (already marked out of stock above) but counts as one "gone from the platform" check
+            if (scraped.IsDiscontinued)
+                return await RegisterNotFoundAsync(product, now) ? ApplyResult.Delisted : ApplyResult.NotFound;
+
+            ResetNotFound(product);
+            ScheduleNextCrawl(product, now);
+            return result;
+        }
+
+        /// <summary>
+        /// Saves the products applied so far, then pushes the realtime signal for new notifications and fills the initial price of
+        /// trackers whose product just got its first price (it was added while out of stock).
+        /// </summary>
+        private async Task SaveProgressAsync()
+        {
+            // Always save: even if the price did not change, the schedule (NextCrawlAt) did
+            await _unitOfWork.SaveChangesAsync();
+            // The notification is in the DB → push a realtime signal so the browser bell updates immediately
+            await _notifications.PublishPendingAsync();
+
+            foreach (var (productId, price) in _firstPrices)
+                await _trackedItems.FillMissingInitialPriceAsync(productId, price);
+            _firstPrices.Clear();
         }
 
         /// <summary>
@@ -281,12 +314,48 @@ namespace ePriTrackerBackend.Services.PriceCronJob
         /// </summary>
         public const double ScheduleJitter = 0.10;
 
+        /// <summary>A price unchanged for this long counts as "stable" (see <see cref="AdjustForStability"/>).</summary>
+        public static readonly TimeSpan StablePriceAfter = TimeSpan.FromDays(14);
+
+        /// <summary>Crawls at least this far apart are moved into the night window (see <see cref="PlanNextCrawl"/>).</summary>
+        public const int OffPeakMinInterval = 1440;
+        public const int OffPeakStartHour = 1, OffPeakEndHour = 6;   // 01:00–06:00 Vietnam time
+
         private static void ScheduleNextCrawl(Product product, DateTimeOffset now)
         {
             var (tier, interval) = CalculateTier(product.LatestPrice ?? 0, product.MaxTargetPrice, product.ActiveTrackersCount);
+            DateTimeOffset lastPriceChange = product.LastUpdatedAt
+                ?? (product.AddedAt is { } added ? new DateTimeOffset(DateTime.SpecifyKind(added, DateTimeKind.Unspecified), now.Offset) : now);
+            interval = AdjustForStability(tier, interval, now - lastPriceChange);
+
             product.CurrentTier = tier;
-            product.CrawlIntervalMinutes = interval;   // the nominal interval (shown on the Admin page)
-            product.NextCrawlAt = now.AddMinutes(Jittered(interval));
+            product.CrawlIntervalMinutes = interval;   // the interval actually used (shown on the Admin page)
+            product.NextCrawlAt = PlanNextCrawl(now, interval);
+        }
+
+        /// <summary>
+        /// Products whose price has not moved for <see cref="StablePriceAfter"/> are crawled half as often – but only in tiers 2–3
+        /// (not close to anyone's target). Tiers 0–1 keep their pace so a drop to a target price is never noticed late; tier 4 (nobody
+        /// tracks it) is already crawled once a month. The price that changes again brings the product back to its normal pace.
+        /// </summary>
+        public static int AdjustForStability(int tier, int intervalMinutes, TimeSpan sinceLastPriceChange)
+            => tier is 2 or 3 && sinceLastPriceChange >= StablePriceAfter ? intervalMinutes * 2 : intervalMinutes;
+
+        /// <summary>
+        /// Next crawl time: interval ± <see cref="ScheduleJitter"/>. Long intervals (≥ <see cref="OffPeakMinInterval"/> minutes, low-priority
+        /// products) are instead placed at a random time between 01:00 and 06:00 Vietnam time on the day they are due – the platforms'
+        /// quietest hours – so they never add to daytime load. <paramref name="now"/> must be in Vietnam time.
+        /// </summary>
+        public static DateTimeOffset PlanNextCrawl(DateTimeOffset now, int intervalMinutes)
+        {
+            if (intervalMinutes < OffPeakMinInterval)
+                return now.AddMinutes(Jittered(intervalMinutes));
+
+            var due = now.AddMinutes(intervalMinutes);
+            var windowStart = new DateTimeOffset(due.Year, due.Month, due.Day, OffPeakStartHour, 0, 0, due.Offset);
+            var planned = windowStart.AddMinutes(Random.Shared.NextDouble() * (OffPeakEndHour - OffPeakStartHour) * 60);
+            // The window of the due day already passed by more than a few hours (due late in the evening) → next night instead
+            return planned < due.AddHours(-12) ? planned.AddDays(1) : planned;
         }
 
         /// <summary><paramref name="minutes"/> ± <see cref="ScheduleJitter"/> (uniform).</summary>

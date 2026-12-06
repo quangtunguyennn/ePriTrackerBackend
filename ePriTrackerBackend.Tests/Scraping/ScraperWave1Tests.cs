@@ -54,6 +54,40 @@ namespace ePriTrackerBackend.Tests.Scraping
             Assert.Equal(2, inner.Sent);
         }
 
+        private sealed class ThrowingHandler : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+                => throw new HttpRequestException("connection reset");
+        }
+
+        [Fact]
+        public async Task Traffic_IsCountedPerPlatform()
+        {
+            var time = new FakeTime();
+            var traffic = new PlatformTrafficCounter(time);
+            var gate = new MinIntervalGate(TimeSpan.Zero, time);
+            var inner = new QueueHandler(
+                () => new HttpResponseMessage(HttpStatusCode.OK),
+                () => new HttpResponseMessage(HttpStatusCode.NotFound),
+                () => new HttpResponseMessage(HttpStatusCode.Forbidden),
+                () => TooMany(TimeSpan.FromSeconds(60)));
+            using var client = new HttpClient(new RateLimitingHandler(gate, traffic, "Shop") { InnerHandler = inner });
+
+            for (int i = 0; i < 5; i++) await client.GetAsync($"https://shop.test/{i}");   // 4 sent, the 5th held by Retry-After
+            using var broken = new HttpClient(new RateLimitingHandler(new MinIntervalGate(TimeSpan.Zero, time), traffic, "Shop") { InnerHandler = new ThrowingHandler() });
+            await Assert.ThrowsAsync<HttpRequestException>(() => broken.GetAsync("https://shop.test/x"));
+
+            var stats = traffic.Get("shop");   // case-insensitive
+            Assert.Equal(5, stats.RequestsSent);
+            Assert.Equal(1, stats.Succeeded);
+            Assert.Equal(1, stats.NotFound);
+            Assert.Equal(2, stats.Blocked);
+            Assert.Equal(1, stats.Failed);
+            Assert.Equal(1, stats.HeldByRetryAfter);
+            Assert.Equal(time.Now.AddSeconds(60), stats.RetryAfterUntil);
+            Assert.Equal(0, traffic.Get("Other").RequestsSent);
+        }
+
         [Fact]
         public void RetryAfter_IsCapped()
         {

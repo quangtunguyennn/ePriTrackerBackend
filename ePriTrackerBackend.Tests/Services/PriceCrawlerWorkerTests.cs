@@ -424,6 +424,43 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.InRange(stored.NextCrawlAt!.Value, before.AddMinutes(54).AddSeconds(-1), DateTimeOffset.UtcNow.AddMinutes(66).AddSeconds(1));
         }
 
+        [Theory]
+        [InlineData(2, 120, 20, 240)]    // tier 2, price unchanged for 20 days → half as often
+        [InlineData(3, 1440, 14, 2880)]  // tier 3, exactly 14 days → stretched
+        [InlineData(3, 1440, 13, 1440)]  // changed 13 days ago → normal pace
+        [InlineData(0, 30, 60, 30)]      // target reached: never slowed down
+        [InlineData(1, 60, 60, 60)]      // close to a target: never slowed down
+        [InlineData(4, 43200, 60, 43200)] // nobody tracks it: already monthly
+        public void StablePrices_AreCrawledLessOften_OnlyFarFromTargets(int tier, int interval, int daysSinceChange, int expected)
+            => Assert.Equal(expected, PriceCrawlerWorker.AdjustForStability(tier, interval, TimeSpan.FromDays(daysSinceChange)));
+
+        [Theory]
+        [InlineData(10, 1440)]   // due 10:00 tomorrow → 01:00–06:00 tomorrow
+        [InlineData(23, 1440)]   // due 23:00 tomorrow → the night after
+        [InlineData(3, 2880)]    // due 03:00 in two days
+        public void LongIntervals_LandInTheNightWindow(int hourNow, int interval)
+        {
+            var vn = TimeSpan.FromHours(7);
+            var now = new DateTimeOffset(2026, 12, 6, hourNow, 30, 0, vn);
+            var due = now.AddMinutes(interval);
+
+            for (int i = 0; i < 200; i++)
+            {
+                var planned = PriceCrawlerWorker.PlanNextCrawl(now, interval);
+                Assert.InRange(planned.Hour, PriceCrawlerWorker.OffPeakStartHour, PriceCrawlerWorker.OffPeakEndHour - 1);
+                Assert.InRange(planned, due.AddHours(-12), due.AddHours(12));   // never far from when it was due
+                Assert.True(planned > now);
+            }
+        }
+
+        [Fact]
+        public void ShortIntervals_KeepTheirPaceWithJitter()
+        {
+            var now = new DateTimeOffset(2026, 12, 6, 14, 0, 0, TimeSpan.FromHours(7));
+            var planned = PriceCrawlerWorker.PlanNextCrawl(now, 60);
+            Assert.InRange(planned, now.AddMinutes(54), now.AddMinutes(66));
+        }
+
         [Fact]
         public void Jitter_StaysWithinTenPercent_AndActuallySpreads()
         {
@@ -464,7 +501,8 @@ namespace ePriTrackerBackend.Tests.Services
 
             await Job(_scraper, blocks).ProcessPendingProductsAsync();
 
-            Assert.Equal(5, _scraper.RequestedUrls.Count); // the first group sends 5 parallel requests; later groups are skipped
+            // The platform's queue is sequential: it stops right after the BlocksToPause-th refusal (previously a whole group of 5 went out in parallel)
+            Assert.Equal(PlatformBlockTracker.BlocksToPause, _scraper.RequestedUrls.Count);
             Assert.True(blocks.IsPaused("Fake", out var until));
             Assert.InRange(until, before.Add(PlatformBlockTracker.FirstPause).AddMinutes(-1), DateTimeOffset.UtcNow.Add(PlatformBlockTracker.FirstPause));
             foreach (var p in products.Select(Reload))
