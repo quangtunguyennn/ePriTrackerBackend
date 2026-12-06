@@ -137,6 +137,8 @@ server {
 }
 ```
 
+Backend đã tự nén JSON (Brotli/Gzip, trừ `/api/auth` và `/hubs`), nên ở khối `api.your-domain.com` **không cần** bật `gzip` của Nginx – Nginx không nén lại response đã nén. Nén file tĩnh của frontend thì bật ở khối frontend (bước 4).
+
 Chứng chỉ HTTPS miễn phí: `sudo certbot --nginx -d api.your-domain.com -d your-domain.com`.
 
 ---
@@ -158,6 +160,8 @@ server {
     server_name your-domain.com;
     root /var/www/epritracker;
     index index.html;
+    gzip on;                                   # nén JS/CSS/HTML của frontend
+    gzip_types text/css application/javascript image/svg+xml application/json;
     location / { try_files $uri /index.html; }
     location /assets/ { expires 1y; add_header Cache-Control "public, immutable"; }
 }

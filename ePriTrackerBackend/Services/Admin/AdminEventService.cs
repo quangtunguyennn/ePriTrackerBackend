@@ -69,6 +69,7 @@ namespace ePriTrackerBackend.Services.Admin
             evt.IsHiddenByAdmin = hidden;
             evt.IsPublished = !hidden;
             await _unitOfWork.SaveChangesAsync();
+            EventService.InvalidatePublishedEvents(_cache);
             return ToDto(evt);
         }
 

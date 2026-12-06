@@ -22,6 +22,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
                 _search = search;
             }
 
+            public int Calls { get; private set; }
             public string? LastKeyword { get; private set; }
             public int LastLimit { get; private set; }
             public FetchOptions? LastOptions { get; private set; }
@@ -33,6 +34,7 @@ namespace ePriTrackerBackend.Tests.Suggestions
 
             public Task<IReadOnlyList<ScrapedProduct>> SearchAsync(string keyword, int limit, FetchOptions? options = null, CancellationToken cancellationToken = default)
             {
+                Calls++;
                 LastKeyword = keyword;
                 LastLimit = limit;
                 LastOptions = options;
@@ -77,6 +79,22 @@ namespace ePriTrackerBackend.Tests.Suggestions
         };
 
         private static ScrapedProduct Candidate(string name, decimal? price, string url) => new() { Name = name, Price = price, Url = url };
+
+        [Fact]
+        public async Task SearchResults_AreCachedPerPlatformAndKeyword_FailuresAreNot()
+        {
+            var calls = 0;
+            var scraper = new SearchableFake("Fake", "https://fake/",
+                () => ++calls == 1 ? throw new HttpRequestException("blocked") : new[] { Candidate("Tai nghe Sony WH-1000XM4", 800, "https://fake/x") });
+            using var cache = new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+            var finder = new SuggestionFinder(new Resolver(scraper), new SuggestionMatcher(), NullLogger<SuggestionFinder>.Instance, searchCache: cache);
+
+            await Assert.ThrowsAsync<HttpRequestException>(() => finder.FindAsync(Original()));   // failure: not cached
+            Assert.Single(await finder.FindAsync(Original()));                                     // searched again, succeeds
+            Assert.Single(await finder.FindAsync(Original("https://fake/p2")));                    // other product, same keyword → cache
+
+            Assert.Equal(2, scraper.Calls);
+        }
 
         [Fact]
         public async Task FiltersByNameAndPrice_AndMapsEntity()

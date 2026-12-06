@@ -336,6 +336,33 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Fact]
+        public async Task Lists_LeaveOutDescriptionAndHighlights_DetailKeepsEverything()
+        {
+            var user = _db.AddUser("u@test.vn");
+            var product = _db.AddProduct("https://fake.vn/a-p1.html", price: 5000);
+            product.Description = "<p>" + new string('x', 50_000) + "</p>";   // a large CellphoneS-like description
+            product.Highlights = new List<string> { "Chip A17", "Camera 48MP" };
+            product.ImageUrls = Enumerable.Range(1, 10).Select(i => $"https://cdn/{i}.jpg").ToList();
+            _db.Context.SaveChanges();
+            _db.Track(user, product);
+
+            var fromList = Assert.Single(await _service.GetTrackedProductsAsync("u@test.vn"));
+            var fromPage = Assert.Single((await _service.GetTrackedProductsPageAsync("u@test.vn", null, "all", "all", "all", "default", 1, 20)).Items);
+            foreach (var item in new[] { fromList, fromPage })
+            {
+                Assert.Null(item.Description);
+                Assert.Empty(item.Highlights);
+                Assert.Equal(TrackedProductDTO.ListImageLimit, item.ImageUrls.Count);
+                Assert.Equal(5000m, item.LatestPrice);   // what the card shows is still there
+            }
+
+            var detail = await _service.GetTrackedProductAsync(product.ProductId, "u@test.vn");
+            Assert.Equal(product.Description, detail.Description);
+            Assert.Equal(2, detail.Highlights.Count);
+            Assert.Equal(10, detail.ImageUrls.Count);
+        }
+
+        [Fact]
         public async Task GetTrackedProduct_ForOwner_HasInitialPrice_AdminNotTracking_GetsNull()
         {
             var owner = _db.AddUser("u@test.vn");

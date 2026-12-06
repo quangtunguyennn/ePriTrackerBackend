@@ -65,6 +65,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 
 // Only the configured frontend origins may call the API from a browser (see CorsConfiguration)
 builder.Services.AddFrontendCors(builder.Configuration, builder.Environment);
+// Compressed API responses (Brotli/Gzip, fastest level; not for /api/auth or the hub – see ResponseCompressionConfiguration)
+builder.Services.AddApiResponseCompression();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -155,6 +157,7 @@ else
     app.UseHsts();
 }
 
+app.UseApiResponseCompression();
 app.UseHttpsRedirection();
 app.UseCors(CorsConfiguration.PolicyName);
 app.UseRateLimiter();

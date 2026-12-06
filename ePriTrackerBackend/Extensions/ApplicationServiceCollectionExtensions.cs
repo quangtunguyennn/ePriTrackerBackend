@@ -10,6 +10,7 @@ using ePriTrackerBackend.Services.PriceCronJob;
 using ePriTrackerBackend.Services.Products;
 using ePriTrackerBackend.Services.Suggestions;
 using ePriTrackerBackend.Services.YouTube;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace ePriTrackerBackend.Extensions
 {
@@ -43,6 +44,7 @@ namespace ePriTrackerBackend.Extensions
             services.AddSingleton<IJwtTokenService, JwtTokenService>();
             services.AddScoped<IAuthService, AuthService>();
             services.AddSingleton<ILoginAttemptTracker>(_ => new LoginAttemptTracker()); // per-account lockout, state shared by every request
+            services.AddSingleton<IUserSessionStateCache, UserSessionStateCache>(); // account status checked on every signed-in request, cached 30 s
             services.AddScoped<IEmailVerificationService, EmailVerificationService>();
             services.AddScoped<IGoogleLoginService, GoogleLoginService>();
             services.AddScoped<IPasswordSetupService, PasswordSetupService>();
@@ -57,7 +59,8 @@ namespace ePriTrackerBackend.Extensions
 
             // Price chart, video reviews (YouTube Data API – needs "YouTubeApiKey")
             services.AddScoped<IPriceHistoryService, PriceHistoryService>();
-            services.AddScoped<IYouTubeService, YouTubeService>();
+            services.AddScoped<YouTubeService>();
+            services.AddScoped<IYouTubeService>(sp => new CachedYouTubeService(sp.GetRequiredService<YouTubeService>(), sp.GetRequiredService<IMemoryCache>())); // results cached per product: the API quota is ~100 searches/day
 
             // Events
             services.AddScoped<IEventService, EventService>();
@@ -76,14 +79,16 @@ namespace ePriTrackerBackend.Extensions
             services.AddScoped<IPriceCrawlerWorker, PriceCrawlerWorker>(); // "adaptive-price-crawler-job" – tier-based crawling
             services.AddScoped<IEventCacheService, EventCacheService>();
 
-            // Trang Admin
+            // Admin page
             services.AddSingleton<IJobStatusReader, HangfireJobStatusReader>();
             services.AddScoped<IAdminMonitoringService, AdminMonitoringService>();
-            services.AddScoped<IAdminStatsService, AdminStatsService>();
+            services.AddScoped<AdminStatsService>();
+            services.AddScoped<IAdminStatsService, CachedAdminStatsService>(); // aggregate queries cached 30 s
             services.AddScoped<IAdminEventService, AdminEventService>();
             services.AddScoped<IAdminUserService, AdminUserService>();
             services.AddSingleton<NotificationConnectionRegistry>();
-            services.AddScoped<IBlogService, BlogService>();
+            services.AddScoped<BlogService>();
+            services.AddScoped<IBlogService, CachedBlogService>(); // public reads cached 5 min, dropped on every write
 
             return services;
         }

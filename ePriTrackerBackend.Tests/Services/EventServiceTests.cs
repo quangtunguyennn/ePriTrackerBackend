@@ -111,6 +111,22 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Fact]
+        public async Task GetPublished_IsCached_AndDroppedWhenEventsChange()
+        {
+            var visible = _db.AddEvent("Dang chay", "https://tiki.vn/a", published: true, createdAt: DateTime.UtcNow.AddDays(-1));
+            Assert.Single(await _service.GetPublishedAsync());
+
+            // Written behind the service's back → not seen until the cache expires or an event changes through the service
+            var hidden = _db.AddEvent("Vua an", "https://tiki.vn/b", published: false);
+            _db.AddEvent("Moi them", "https://tiki.vn/c", published: true);
+            Assert.Single(await _service.GetPublishedAsync());
+
+            await _service.TogglePublishAsync(hidden.EventId);   // a change through the service invalidates the list
+            Assert.Equal(3, (await _service.GetPublishedAsync()).Count);
+            Assert.Contains(visible.EventId, (await _service.GetPublishedAsync()).Select(e => e.EventId));
+        }
+
+        [Fact]
         public async Task LiveProducts_ScrapesThenServesFromCache()
         {
             var evt = _db.AddEvent("A", "https://tiki.vn/a");

@@ -110,6 +110,16 @@ namespace ePriTrackerBackend.Services.Events
 
         public static string LiveProductsCacheKey(Guid eventId) => $"EventProducts_{eventId}";
 
+        /// <summary>
+        /// Visible events (the public events page – the most visited anonymous endpoint). Kept for <see cref="PublishedEventsCacheDuration"/>
+        /// and removed at once whenever events change (<see cref="InvalidatePublishedEvents"/>); expiry by EndsAt is still applied on every read.
+        /// </summary>
+        public const string PublishedEventsCacheKey = "PublishedEvents";
+        public static readonly TimeSpan PublishedEventsCacheDuration = TimeSpan.FromMinutes(1);
+
+        /// <summary>Call after any change to the Event table (publish, hide, delete, auto sync).</summary>
+        public static void InvalidatePublishedEvents(IMemoryCache cache) => cache.Remove(PublishedEventsCacheKey);
+
         /// <summary>Marks "just scraped empty" – separate from the list key so it never mixes with the real product cache.</summary>
         public static string EmptyLiveProductsCacheKey(Guid eventId) => $"EventProductsEmpty_{eventId}";
 
@@ -184,6 +194,7 @@ namespace ePriTrackerBackend.Services.Events
 
                 _events.Add(evt);
                 await _unitOfWork.SaveChangesAsync();
+                InvalidatePublishedEvents(_cache);
                 return PublishEventResult.Created;
             }
 
@@ -191,6 +202,7 @@ namespace ePriTrackerBackend.Services.Events
             existingEvent.IsPublished = true;
             existingEvent.CreatedAt = DateTime.UtcNow;
             await _unitOfWork.SaveChangesAsync();
+            InvalidatePublishedEvents(_cache);
             evt.EventId = existingEvent.EventId;
             return PublishEventResult.Republished;
         }
@@ -226,22 +238,30 @@ namespace ePriTrackerBackend.Services.Events
 
             evt.IsPublished = !evt.IsPublished;
             await _unitOfWork.SaveChangesAsync();
+            InvalidatePublishedEvents(_cache);
             return evt.IsPublished;
         }
 
         public async Task<List<Event>> GetPublishedAsync()
         {
-            // AUTO DELETE: Admin-published events older than 14 days are hard-deleted from the DB (auto-published events are deleted by the sync job)
-            var expiredEvents = await _events.GetCreatedBeforeAsync(DateTime.UtcNow - EventRetention, AdminPlatform);
-            if (expiredEvents.Any())
+            if (!_cache.TryGetValue(PublishedEventsCacheKey, out List<Event> published))
             {
-                _events.RemoveRange(expiredEvents);
-                await _unitOfWork.SaveChangesAsync();
+                // AUTO DELETE: Admin-published events older than 14 days are hard-deleted from the DB (auto-published events are deleted by the sync job)
+                var expiredEvents = await _events.GetCreatedBeforeAsync(DateTime.UtcNow - EventRetention, AdminPlatform);
+                if (expiredEvents.Any())
+                {
+                    _events.RemoveRange(expiredEvents);
+                    await _unitOfWork.SaveChangesAsync();
+                }
+
+                published = await _events.GetPublishedNewestFirstAsync();
+                _cache.Set(PublishedEventsCacheKey, published, PublishedEventsCacheDuration);
             }
 
-            // Expired (EndsAt) → hidden immediately without waiting for the delete job. Filtered in memory: the table is small, and SQLite (tests) cannot compare DateTimeOffset.
+            // Expired (EndsAt) → hidden immediately without waiting for the delete job. Filtered in memory on every read (also for cached lists):
+            // the table is small, and SQLite (tests) cannot compare DateTimeOffset.
             var now = DateTimeOffset.UtcNow;
-            return (await _events.GetPublishedNewestFirstAsync())
+            return published
                 .Where(e => e.EndsAt == null || e.EndsAt > now)
                 .ToList();
         }
@@ -366,6 +386,7 @@ namespace ePriTrackerBackend.Services.Events
 
             _events.Remove(evt);
             await _unitOfWork.SaveChangesAsync();
+            InvalidatePublishedEvents(_cache);
             return true;
         }
 
