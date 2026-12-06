@@ -18,7 +18,7 @@ namespace ePriTrackerBackend.Tests.Services
             var ctx = _db.Context;
             _service = new ProductTrackingService(
                 new UserRepository(ctx), new ProductRepository(ctx), new TrackedItemRepository(ctx), new EventRepository(ctx), new PriceHistoryRepository(ctx),
-                new SingleScraperResolver(_scraper), new EfUnitOfWork(ctx), NullLogger<ProductTrackingService>.Instance);
+                new SingleScraperResolver(_scraper), new EfUnitOfWork(ctx), new NewProductGate(), NullLogger<ProductTrackingService>.Instance);
 
             _scraper.Products[FakePlatformScraper.Normalized("123")] = new ScrapedProduct
             {
@@ -389,6 +389,91 @@ namespace ePriTrackerBackend.Tests.Services
             using var fresh = _db.Fresh();
             Assert.Empty(fresh.Item);
             Assert.Single(fresh.Product);
+        }
+
+        // ---- Tracker counter: recounted from the Item table in one statement, so a drifted value is corrected
+
+        [Fact]
+        public async Task AddProduct_ExistingProductWithDriftedCounter_CountsRealTrackers()
+        {
+            var first = _db.AddUser("a@test.vn");
+            _db.AddUser("b@test.vn");
+            var product = _db.AddProduct(FakePlatformScraper.Normalized("1"));
+            _db.Track(first, product);
+            SetCounter(product.ProductId, 0); // lost update from two simultaneous adds (old read-add-write code)
+
+            await _service.AddProductAsync("https://fake.vn/x-p1.html", "b@test.vn");
+
+            Assert.Equal(2, _db.Fresh().Product.Single().ActiveTrackersCount);
+            Assert.Empty(_scraper.RequestedUrls); // existing product → no scraping
+        }
+
+        [Fact]
+        public async Task AddProduct_SeveralUsers_SchedulesCrawlOnce_AndKeepsHighestTarget()
+        {
+            foreach (var email in new[] { "a@test.vn", "b@test.vn", "c@test.vn" }) _db.AddUser(email);
+
+            await _service.AddProductAsync("https://fake.vn/x-p123.html", "a@test.vn", targetPrice: 100);
+            await _service.AddProductAsync("https://fake.vn/x-p123.html", "b@test.vn", targetPrice: 300);
+            await _service.AddProductAsync("https://fake.vn/x-p123.html", "c@test.vn", targetPrice: 200);
+
+            var product = _db.Fresh().Product.Single();
+            Assert.Equal(3, product.ActiveTrackersCount);
+            Assert.Equal(300m, product.MaxTargetPrice);
+            Assert.Equal(3, product.CurrentTier);
+            Assert.Equal(1440, product.CrawlIntervalMinutes);
+            Assert.NotNull(product.NextCrawlAt);
+        }
+
+        [Fact]
+        public async Task Untrack_UsesRealCount_LastTrackerSwitchesToTier4()
+        {
+            var a = _db.AddUser("a@test.vn");
+            var b = _db.AddUser("b@test.vn");
+            var product = _db.AddProduct("https://fake.vn/a-p1.html");
+            _db.Track(a, product, targetPrice: 500);
+            _db.Track(b, product);
+            SetCounter(product.ProductId, 1); // drifted: 2 users track it but the counter says 1
+
+            await _service.UntrackProductAsync(product.ProductId, "a@test.vn");
+
+            var afterFirst = _db.Fresh().Product.Single();
+            Assert.Equal(1, afterFirst.ActiveTrackersCount); // old code: 1 - 1 = 0 → crawling stopped for user b
+            Assert.NotEqual(4, afterFirst.CurrentTier);
+
+            await _service.UntrackProductAsync(product.ProductId, "b@test.vn");
+
+            var afterLast = _db.Fresh().Product.Single();
+            Assert.Equal(0, afterLast.ActiveTrackersCount);
+            Assert.Equal(4, afterLast.CurrentTier);
+            Assert.Equal(43200, afterLast.CrawlIntervalMinutes);
+            Assert.Null(afterLast.MaxTargetPrice);
+        }
+
+        [Fact]
+        public async Task Untrack_HighestTargetRemoved_CrawlsAgainNow()
+        {
+            var a = _db.AddUser("a@test.vn");
+            var b = _db.AddUser("b@test.vn");
+            var product = _db.AddProduct("https://fake.vn/a-p1.html");
+            _db.Track(a, product, targetPrice: 900);
+            _db.Track(b, product, targetPrice: 100);
+            using (var ctx = _db.Fresh())
+            {
+                ctx.Product.Single().NextCrawlAt = DateTimeOffset.UtcNow.AddDays(1);
+                ctx.SaveChanges();
+            }
+
+            await _service.UntrackProductAsync(product.ProductId, "a@test.vn");
+
+            Assert.True(_db.Fresh().Product.Single().NextCrawlAt <= DateTimeOffset.UtcNow.AddMinutes(1));
+        }
+
+        private void SetCounter(Guid productId, int value)
+        {
+            using var ctx = _db.Fresh();
+            ctx.Product.Single(p => p.ProductId == productId).ActiveTrackersCount = value;
+            ctx.SaveChanges();
         }
 
         [Fact]

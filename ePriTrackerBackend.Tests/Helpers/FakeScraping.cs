@@ -33,17 +33,21 @@ namespace ePriTrackerBackend.Tests.Helpers
             return match.Success;
         }
 
-        public Task<ScrapedProduct> GetProductAsync(string productUrl, CancellationToken cancellationToken = default)
+        /// <summary>When set, every product page waits for it – keeps a scrape "in flight" while other requests arrive.</summary>
+        public Task? Hold { get; set; }
+
+        public async Task<ScrapedProduct> GetProductAsync(string productUrl, CancellationToken cancellationToken = default)
         {
-            RequestedUrls.Add(productUrl);
+            lock (RequestedUrls) RequestedUrls.Add(productUrl);
+            if (Hold != null) await Hold;
             TryNormalizeProductUrl(productUrl, out var normalized);
             if (BlockAll)
-                return Task.FromException<ScrapedProduct>(new HttpRequestException("Response status code does not indicate success: 403 (Forbidden).", null, System.Net.HttpStatusCode.Forbidden));
+                throw new HttpRequestException("Response status code does not indicate success: 403 (Forbidden).", null, System.Net.HttpStatusCode.Forbidden);
             if (NotFoundUrls.Contains(normalized ?? ""))
-                return Task.FromException<ScrapedProduct>(new HttpRequestException("Response status code does not indicate success: 404 (Not Found).", null, System.Net.HttpStatusCode.NotFound));
+                throw new HttpRequestException("Response status code does not indicate success: 404 (Not Found).", null, System.Net.HttpStatusCode.NotFound);
             return Products.TryGetValue(normalized ?? "", out var product)
-                ? Task.FromResult(product)
-                : Task.FromException<ScrapedProduct>(new HttpRequestException("Lấy dữ liệu thất bại."));
+                ? product
+                : throw new HttpRequestException("Lấy dữ liệu thất bại.");
         }
 
         public Task<IReadOnlyList<ScrapedProduct>> SearchAsync(string keyword, int limit, FetchOptions? options = null, CancellationToken cancellationToken = default)

@@ -18,7 +18,7 @@ namespace ePriTrackerBackend.Tests.Services
         private readonly EventService _service;
 
         /// <summary>Fake auto-event sync job: records calls, can "sync" by filling the cache.</summary>
-        private sealed class FakeAutoEventSync : IAutoEventSyncService
+        private sealed class FakeAutoEventSync : IAutoEventLazySync
         {
             private readonly IMemoryCache _cache;
             public FakeAutoEventSync(IMemoryCache cache) => _cache = cache;
@@ -26,9 +26,7 @@ namespace ePriTrackerBackend.Tests.Services
             public List<string> SyncedPlatforms { get; } = new();
             public Dictionary<Guid, List<LiveEventProductDTO>> ProductsAfterSync { get; } = new();
 
-            public Task SyncAllAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-            public Task<bool> SyncPlatformAsync(string platform, CancellationToken cancellationToken = default)
+            public Task<bool> EnsureSyncedAsync(string platform)
             {
                 SyncedPlatforms.Add(platform);
                 foreach (var (eventId, products) in ProductsAfterSync) _cache.Set(EventService.LiveProductsCacheKey(eventId), products);

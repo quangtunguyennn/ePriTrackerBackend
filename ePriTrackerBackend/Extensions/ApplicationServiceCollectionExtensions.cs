@@ -52,7 +52,13 @@ namespace ePriTrackerBackend.Extensions
             services.AddSingleton<IGoogleCredentialValidator, GoogleCredentialValidator>();
 
             // Products & suggestions
+            // One scrape + insert per new product link even when many users add it together (shared by every request)
+            services.AddSingleton<NewProductGate>();
             services.AddScoped<IProductTrackingService, ProductTrackingService>();
+            // Links that need the platform read first are added in the background (the request answers 202 at once, a bell notification follows)
+            services.AddSingleton(sp => new TrackRequestQueue(
+                sp.GetService<IConfiguration>()?.GetValue<int?>("Tracking:MaxPendingPerUser") ?? TrackRequestQueue.DefaultMaxPendingPerUser));
+            services.AddHostedService<TrackRequestWorker>();
             services.AddSingleton<ISuggestionMatcher, SuggestionMatcher>(); // Suggestion algorithm, stateless
             services.AddSingleton<ISuggestionFinder, SuggestionFinder>();   // Searches + filters suggestions, shared by lazy loading and jobs
             services.AddScoped<ISuggestionService, SuggestionService>();
@@ -70,6 +76,7 @@ namespace ePriTrackerBackend.Extensions
             services.AddScoped<IEventService, EventService>();
             services.AddSingleton<IAutoEventSyncStatusStore, AutoEventSyncStatusStore>(); // latest sync result for the Admin page
             services.AddScoped<IAutoEventSyncService, AutoEventSyncService>(); // auto-published platforms (CellphoneS...) – also the "sync-auto-events-job" job
+            services.AddSingleton<IAutoEventLazySync, AutoEventLazySync>(); // sync started by users: one shared run per platform
 
             // Target price notifications (bell + SMTP email – needs "SmtpSettings")
             services.AddScoped<INotificationService, NotificationService>();

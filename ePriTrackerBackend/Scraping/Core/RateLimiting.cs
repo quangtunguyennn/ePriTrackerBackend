@@ -3,8 +3,37 @@ using System.Net;
 namespace ePriTrackerBackend.Scraping.Core
 {
     /// <summary>
+    /// Marks the requests made inside a block as started by a user who is waiting (adding a product, tracking a deal):
+    /// <see cref="MinIntervalGate"/> lets them go before the requests of background jobs (price job, suggestions) waiting for the same platform.
+    /// Flows with async calls (AsyncLocal), so it reaches the HttpClient handler without changing any method signature.
+    /// </summary>
+    public static class ScrapePriority
+    {
+        private static readonly AsyncLocal<bool> Current = new();
+
+        public static bool IsUserFacing => Current.Value;
+
+        /// <summary><c>using var _ = ScrapePriority.UserFacing();</c> – the previous value comes back on dispose.</summary>
+        public static IDisposable UserFacing()
+        {
+            var previous = Current.Value;
+            Current.Value = true;
+            return new Restore(previous);
+        }
+
+        private sealed class Restore : IDisposable
+        {
+            private readonly bool _previous;
+            public Restore(bool previous) => _previous = previous;
+            public void Dispose() => Current.Value = _previous;
+        }
+    }
+
+    /// <summary>
     /// Ensures requests to the same platform start at least <see cref="MinInterval"/> apart (measured from request start).
     /// One instance per platform, shared by every HttpClient of that platform. MinInterval = 0 → no limit.
+    /// Waiting requests get their turn in arrival order, except that user-facing ones (<see cref="ScrapePriority"/>) go before
+    /// background ones – a user adding a product does not wait behind hundreds of price-job requests.
     /// Also remembers a pause asked for by the platform itself (Retry-After on 429/503): until it ends no request is sent.
     /// </summary>
     public sealed class MinIntervalGate
@@ -13,7 +42,10 @@ namespace ePriTrackerBackend.Scraping.Core
         public static readonly TimeSpan MaxRetryAfter = TimeSpan.FromMinutes(15);
 
         private readonly TimeProvider _time;
-        private readonly SemaphoreSlim _lock = new(1, 1);
+        private readonly object _sync = new();
+        private bool _busy;
+        private readonly Queue<TaskCompletionSource> _userFacing = new();
+        private readonly Queue<TaskCompletionSource> _background = new();
         private DateTimeOffset _nextAllowed = DateTimeOffset.MinValue;
         private long _pausedUntilTicks;   // UtcTicks; read/written with Interlocked
 
@@ -51,7 +83,7 @@ namespace ePriTrackerBackend.Scraping.Core
         {
             if (MinInterval == TimeSpan.Zero) return;
 
-            await _lock.WaitAsync(cancellationToken);
+            await AcquireAsync(ScrapePriority.IsUserFacing, cancellationToken);
             try
             {
                 var wait = _nextAllowed - _time.GetUtcNow();
@@ -60,7 +92,48 @@ namespace ePriTrackerBackend.Scraping.Core
             }
             finally
             {
-                _lock.Release();
+                Release();
+            }
+        }
+
+        /// <summary>Requests waiting for their turn (both queues; cancelled ones are dropped when reached).</summary>
+        public int WaitingCount
+        {
+            get { lock (_sync) return _userFacing.Count + _background.Count; }
+        }
+
+        private async Task AcquireAsync(bool userFacing, CancellationToken cancellationToken)
+        {
+            TaskCompletionSource turn;
+            lock (_sync)
+            {
+                if (!_busy)
+                {
+                    _busy = true;
+                    return;
+                }
+                turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                (userFacing ? _userFacing : _background).Enqueue(turn);
+            }
+
+            // Cancelled while waiting: the entry stays queued but can no longer be completed, so Release skips it
+            using (cancellationToken.Register(() => turn.TrySetCanceled(cancellationToken)))
+            {
+                await turn.Task;
+            }
+        }
+
+        /// <summary>Hands the turn to the next waiter (user-facing first), or frees the gate.</summary>
+        private void Release()
+        {
+            lock (_sync)
+            {
+                while (_userFacing.Count > 0 || _background.Count > 0)
+                {
+                    var next = _userFacing.Count > 0 ? _userFacing.Dequeue() : _background.Dequeue();
+                    if (next.TrySetResult()) return; // the turn passes directly, _busy stays true
+                }
+                _busy = false;
             }
         }
     }

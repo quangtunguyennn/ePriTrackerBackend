@@ -51,5 +51,24 @@ namespace ePriTrackerBackend.Models.Entities
 
         /// <summary>The platform removed the product, price updates stopped. Data: productName, lastPrice.</summary>
         public const string Delisted = "Delisted";
+
+        /// <summary>A product the user asked to track was read from the platform in the background and added. Data: productName.</summary>
+        public const string ProductAdded = "ProductAdded";
+
+        /// <summary>
+        /// A product queued for tracking could not be added. Data: productLink, reason
+        /// (<see cref="ProductAddFailedReasons"/> – a code, the FE writes the sentence in the user's language).
+        /// </summary>
+        public const string ProductAddFailed = "ProductAddFailed";
+    }
+
+    /// <summary>The "reason" of a <see cref="NotificationTypes.ProductAddFailed"/> notification. Keep the strings unchanged (used by the FE).</summary>
+    public static class ProductAddFailedReasons
+    {
+        /// <summary>The platform no longer sells the product.</summary>
+        public const string Delisted = "delisted";
+
+        /// <summary>The product page could not be read (network error, blocked, page changed...) – trying again later may work.</summary>
+        public const string FetchFailed = "fetchFailed";
     }
 }

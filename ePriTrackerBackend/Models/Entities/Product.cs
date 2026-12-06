@@ -10,6 +10,10 @@ namespace ePriTrackerBackend.Models.Entities
         [Required]
         public string ProductName { get; set; }
 
+        /// <summary>Longest normalized link accepted – the column has a unique index, which needs a bounded length.</summary>
+        public const int ProductLinkMaxLength = 800;
+
+        /// <summary>Normalized product link – unique (migration AddUniqueProductLinkAndTracking).</summary>
         [Required]
         public string ProductLink { get; set; }
 

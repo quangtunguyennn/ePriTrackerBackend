@@ -21,10 +21,9 @@ namespace ePriTrackerBackend.Tests
         private readonly FakeEventScraper _scraper = new();
         private readonly MemoryCache _cache = new(new MemoryCacheOptions());
 
-        private sealed class NoopAutoEventSync : IAutoEventSyncService
+        private sealed class NoopAutoEventSync : IAutoEventLazySync
         {
-            public Task SyncAllAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task<bool> SyncPlatformAsync(string platform, CancellationToken cancellationToken = default) => Task.FromResult(true);
+            public Task<bool> EnsureSyncedAsync(string platform) => Task.FromResult(true);
         }
 
         public void Dispose()

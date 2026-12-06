@@ -87,7 +87,7 @@ namespace ePriTrackerBackend.Services.Events
 
         private readonly IEventRepository _events;
         private readonly IEventScraper _eventScraper;
-        private readonly IAutoEventSyncService _autoEvents;
+        private readonly IAutoEventLazySync _autoEvents;
         private readonly IUnitOfWork _unitOfWork;
         private readonly IMemoryCache _cache;
         private readonly ILogger<EventService> _logger;
@@ -95,7 +95,7 @@ namespace ePriTrackerBackend.Services.Events
         public EventService(
             IEventRepository events,
             IEventScraper eventScraper,
-            IAutoEventSyncService autoEvents,
+            IAutoEventLazySync autoEvents,
             IUnitOfWork unitOfWork,
             IMemoryCache cache,
             ILogger<EventService> logger)
@@ -300,8 +300,12 @@ namespace ePriTrackerBackend.Services.Events
 
             if (evt.Platform != AdminPlatform)
             {
-                // Auto-published events: products are available after every sync run (e.g. right after a server restart → sync runs immediately)
-                await _autoEvents.SyncPlatformAsync(evt.Platform);
+                // Auto-published events: products are available after every sync run (e.g. right after a server restart → sync runs immediately).
+                // One shared run per platform however many users ask (IAutoEventLazySync); the user waits at most UserWaitLimit.
+                var sync = _autoEvents.EnsureSyncedAsync(evt.Platform);
+                if (await Task.WhenAny(sync, Task.Delay(UserWaitLimit)) != sync)
+                    return new LiveProductsResult { Status = LiveProductsStatus.StillLoading };
+                await sync;
                 return TryGetCachedProducts(eventId, out var synced)
                     ? new LiveProductsResult { Status = LiveProductsStatus.Ok, Products = synced }
                     : new LiveProductsResult { Status = LiveProductsStatus.NoProducts };

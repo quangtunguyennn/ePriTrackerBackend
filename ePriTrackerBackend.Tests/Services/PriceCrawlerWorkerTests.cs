@@ -23,6 +23,8 @@ namespace ePriTrackerBackend.Tests.Services
         /// <summary>Records calls instead of creating notifications / sending emails.</summary>
         private sealed class RecordingNotifications : INotificationService
         {
+            public void AddProductAddedNotification(Guid userId, Product product) { }
+            public void AddProductAddFailedNotification(Guid userId, string productLink, string reason) { }
             public List<(Guid ProductId, decimal Price)> Calls { get; } = new();
             public Task ProcessPriceDropNotificationsAsync(Product product, decimal newPrice)
             {

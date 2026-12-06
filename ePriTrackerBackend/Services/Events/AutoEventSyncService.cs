@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using ePriTrackerBackend.Models.DTOs;
 using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Models.Mappings;
@@ -32,8 +33,9 @@ namespace ePriTrackerBackend.Services.Events
         /// <summary>Number of product images combined into the cover image (2×2 grid).</summary>
         public const int PreviewImageCount = 4;
 
-        // The Hangfire job and a "lazy" sync (server just started) can run at the same time → avoid adding duplicate events
-        private static readonly SemaphoreSlim SyncLock = new(1, 1);
+        // The Hangfire job and a "lazy" sync (server just started) can run at the same time → avoid adding duplicate events.
+        // One lock PER PLATFORM: a slow platform (HACOM renders its page in a browser) no longer holds up the others.
+        private static readonly ConcurrentDictionary<string, SemaphoreSlim> SyncLocks = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly IEnumerable<IAutoEventSource> _sources;
         private readonly IEventRepository _events;
@@ -77,7 +79,8 @@ namespace ePriTrackerBackend.Services.Events
             var source = _sources.FirstOrDefault(s => string.Equals(s.Platform, platform, StringComparison.OrdinalIgnoreCase));
             if (source == null) return false;
 
-            await SyncLock.WaitAsync(cancellationToken);
+            var syncLock = SyncLocks.GetOrAdd(source.Platform, _ => new SemaphoreSlim(1, 1));
+            await syncLock.WaitAsync(cancellationToken);
             try
             {
                 IReadOnlyList<ScrapedEvent> liveEvents;
@@ -118,7 +121,7 @@ namespace ePriTrackerBackend.Services.Events
             }
             finally
             {
-                SyncLock.Release();
+                syncLock.Release();
             }
         }
 

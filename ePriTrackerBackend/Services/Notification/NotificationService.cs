@@ -17,6 +17,15 @@ namespace ePriTrackerBackend.Services.Notification
         /// </summary>
         Task ProcessDelistedNotificationsAsync(Product product);
 
+        /// <summary>A product queued for tracking was added (bell only, no email). The caller saves, then calls <see cref="PublishPendingAsync"/>.</summary>
+        void AddProductAddedNotification(Guid userId, Product product);
+
+        /// <summary>
+        /// A product queued for tracking could not be added; <paramref name="reason"/> is a <see cref="ProductAddFailedReasons"/> code.
+        /// The caller saves, then calls <see cref="PublishPendingAsync"/>.
+        /// </summary>
+        void AddProductAddFailedNotification(Guid userId, string productLink, string reason);
+
         /// <summary>
         /// Realtime push (SignalR) to the users who just got new notifications. Call AFTER saving to the DB so the browser sees them when it reloads.
         /// </summary>
@@ -170,6 +179,42 @@ namespace ePriTrackerBackend.Services.Notification
             }
 
             _logger.LogInformation("Created {Count} 'gone from the platform' notifications for product ID {ProductId}", users.Count, product.ProductId);
+        }
+
+        public void AddProductAddedNotification(Guid userId, Product product)
+        {
+            _dbContext.Notification.Add(new Models.Entities.Notification
+            {
+                NotificationId = Guid.NewGuid(),
+                UserId = userId,
+                ProductId = product.ProductId,
+                Type = NotificationTypes.ProductAdded,
+                Data = Serialize(new { productName = product.ProductName }),
+                Title = "Product added",
+                Content = $"{product.ProductName} was added to your tracking list.",
+                IsRead = false,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            _pendingUsers.Add(userId);
+        }
+
+        public void AddProductAddFailedNotification(Guid userId, string productLink, string reason)
+        {
+            _dbContext.Notification.Add(new Models.Entities.Notification
+            {
+                NotificationId = Guid.NewGuid(),
+                UserId = userId,
+                ProductId = null, // nothing was saved – the bell must not open a product page
+                Type = NotificationTypes.ProductAddFailed,
+                Data = Serialize(new { productLink, reason }),
+                Title = "Could not add product",
+                Content = reason == ProductAddFailedReasons.Delisted
+                    ? "This product is no longer sold on the platform."
+                    : "We could not read this product from the platform. Please try again later.",
+                IsRead = false,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            _pendingUsers.Add(userId);
         }
 
         public async Task PublishPendingAsync()
