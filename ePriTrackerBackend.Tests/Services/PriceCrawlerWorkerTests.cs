@@ -420,7 +420,37 @@ namespace ePriTrackerBackend.Tests.Services
             var stored = Reload(product);
             Assert.Equal(1, stored.CurrentTier);
             Assert.Equal(60, stored.CrawlIntervalMinutes);
-            Assert.InRange(stored.NextCrawlAt!.Value, before.AddMinutes(59), DateTimeOffset.UtcNow.AddMinutes(61));
+            // 60 minutes ± 10% jitter (spreads crawls of products that would otherwise stay due in the same minute)
+            Assert.InRange(stored.NextCrawlAt!.Value, before.AddMinutes(54).AddSeconds(-1), DateTimeOffset.UtcNow.AddMinutes(66).AddSeconds(1));
+        }
+
+        [Fact]
+        public void Jitter_StaysWithinTenPercent_AndActuallySpreads()
+        {
+            var values = Enumerable.Range(0, 2000).Select(_ => PriceCrawlerWorker.Jittered(60)).ToList();
+            Assert.All(values, v => Assert.InRange(v, 54, 66));
+            Assert.True(values.Max() - values.Min() > 10);   // not all the same minute
+        }
+
+        [Fact]
+        public void UnchangedDescription_IsNotSanitizedAgain()
+        {
+            PriceCrawlerWorker.ResetDescriptionFingerprints();
+            var product = new Product { ProductId = Guid.NewGuid(), Description = null };
+            var scraped = new ScrapedProduct { Price = 1, Description = "<p>Mô tả</p><script>alert(1)</script>" };
+
+            PriceCrawlerWorker.ApplyDescription(product, scraped);
+            Assert.Equal("<p>Mô tả</p>", product.Description);                   // first time: sanitized and stored
+
+            product.Description = "edited";                                       // if it were sanitized again, this would be overwritten
+            PriceCrawlerWorker.ApplyDescription(product, scraped);
+            Assert.Equal("edited", product.Description);                         // same raw description → skipped
+
+            PriceCrawlerWorker.ApplyDescription(product, new ScrapedProduct { Price = 1, Description = "<p>Mô tả mới</p>" });
+            Assert.Equal("<p>Mô tả mới</p>", product.Description);              // changed on the platform → updated
+
+            PriceCrawlerWorker.ApplyDescription(product, new ScrapedProduct { Price = 1, Description = null });
+            Assert.Equal("<p>Mô tả mới</p>", product.Description);              // no description in the result → keep
         }
 
         [Fact]

@@ -275,13 +275,23 @@ namespace ePriTrackerBackend.Services.PriceCronJob
             return (3, 1440);
         }
 
+        /// <summary>
+        /// Spread of the next crawl time: ±10% of the interval. Products added or crawled together would otherwise stay due in the
+        /// same minute forever and hit a platform in bursts; a small random offset spreads them out over time.
+        /// </summary>
+        public const double ScheduleJitter = 0.10;
+
         private static void ScheduleNextCrawl(Product product, DateTimeOffset now)
         {
             var (tier, interval) = CalculateTier(product.LatestPrice ?? 0, product.MaxTargetPrice, product.ActiveTrackersCount);
             product.CurrentTier = tier;
-            product.CrawlIntervalMinutes = interval;
-            product.NextCrawlAt = now.AddMinutes(interval);
+            product.CrawlIntervalMinutes = interval;   // the nominal interval (shown on the Admin page)
+            product.NextCrawlAt = now.AddMinutes(Jittered(interval));
         }
+
+        /// <summary><paramref name="minutes"/> ± <see cref="ScheduleJitter"/> (uniform).</summary>
+        public static double Jittered(double minutes)
+            => minutes * (1 + (Random.Shared.NextDouble() * 2 - 1) * ScheduleJitter);
 
         /// <summary>
         /// Groups products by platforms that have <see cref="IBatchPriceScraper"/> and fetches batch prices. A platform failing entirely → skipped (single scrapes as fallback).
@@ -407,12 +417,34 @@ namespace ePriTrackerBackend.Services.PriceCronJob
         /// New (sanitized) description differs from the stored one → update it (even when out of stock). Platform returns no description → keep the old one.
         /// No price history is written and LastUpdatedAt is unchanged (that is the price change time).
         /// </summary>
-        private static void ApplyDescription(Product product, ScrapedProduct scraped)
+        public static void ApplyDescription(Product product, ScrapedProduct scraped)
         {
+            if (string.IsNullOrWhiteSpace(scraped.Description)) return;
+
+            // Sanitizing tens of KB of HTML on every crawl costs CPU for nothing when the page did not change:
+            // remember a fingerprint of the RAW description per product and skip the work when it is the same.
+            string fingerprint = Fingerprint(scraped.Description);
+            if (!string.IsNullOrEmpty(product.Description)
+                && DescriptionFingerprints.TryGetValue(product.ProductId, out var previous) && previous == fingerprint)
+                return;
+
             string description = ProductDescription.Sanitize(scraped.Description);
             if (description.Length > 0 && description != product.Description)
                 product.Description = description;
+            DescriptionFingerprints[product.ProductId] = fingerprint;
         }
+
+        /// <summary>
+        /// Raw description fingerprint per product (in memory, ~100 bytes per product; after a restart each description is sanitized
+        /// once more and remembered again). Static because the worker is scoped while the job runs every minute.
+        /// </summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, string> DescriptionFingerprints = new();
+
+        private static string Fingerprint(string text)
+            => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+
+        /// <summary>For tests: forget every remembered fingerprint.</summary>
+        public static void ResetDescriptionFingerprints() => DescriptionFingerprints.Clear();
 
         /// <summary>
         /// Gallery images and key features. Products that never had them (ImageUrls = null – added before this feature) are

@@ -22,7 +22,7 @@ namespace ePriTrackerBackend.Scraping.Hacom
         /// app requests sending a "Chrome 120" UA (the UA claims Chrome but the connection is not Chrome), while normal requests still got 200.
         /// If the honest UA still gets 403 → HACOM does not allow it, PlatformBlockTracker pauses automatically, no workaround.
         /// </summary>
-        public const string HonestUserAgent = "ePriTracker/1.0 (student price-tracking project; +https://github.com/quangtunguyennn/ePriTracker)";
+        public const string HonestUserAgent = ScraperIdentity.UserAgent;
 
         /// <summary>Property HtmlJsonLdFetchStrategy adds to the JSON: full description HTML (JSON-LD only has one SEO sentence).</summary>
         public const string DescriptionHtmlField = "x-descriptionHtml";
