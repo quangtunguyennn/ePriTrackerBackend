@@ -49,6 +49,9 @@ namespace ePriTrackerBackend.Models.DTOs
         public int ConsecutiveBlocks { get; set; }
 
         public List<PlatformOperationStats> Operations { get; set; } = new();
+
+        /// <summary>HttpClient requests actually sent to the platform since the server started, and how it answered.</summary>
+        public ePriTrackerBackend.Scraping.Core.PlatformTrafficStats Traffic { get; set; }
     }
 
     public class RecurringJobStatusDTO

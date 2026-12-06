@@ -25,6 +25,8 @@ namespace ePriTrackerBackend.Scraping
 
             // Platforms that keep blocking (403/429) are paused by the price job; singleton so the state survives between job runs
             services.AddSingleton<IPlatformBlockTracker, PlatformBlockTracker>();
+            // Requests actually sent to each platform (Admin monitoring) – counted in the HttpClient pipeline
+            services.TryAddSingleton<IPlatformTrafficCounter, PlatformTrafficCounter>();
 
             services.AddTikiScraper();
             services.AddCellphoneSScraper();
@@ -207,7 +209,7 @@ namespace ePriTrackerBackend.Scraping
                 // Ask for compressed responses (sends Accept-Encoding, decompresses transparently): product pages of several hundred KB
                 // of HTML usually shrink to 15–25%, so fetches are faster and time out less. Rate limits count requests, not bytes.
                 .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All })
-                .AddHttpMessageHandler(sp => new RateLimitingHandler(sp.GetRequiredKeyedService<MinIntervalGate>(platform)));
+                .AddHttpMessageHandler(sp => new RateLimitingHandler(sp.GetRequiredKeyedService<MinIntervalGate>(platform), sp.GetService<IPlatformTrafficCounter>(), platform));
         }
     }
 }

@@ -32,6 +32,7 @@ namespace ePriTrackerBackend.Services.Admin
         private readonly TimeProvider _time;
         private readonly ILogger<AdminMonitoringService> _logger;
         private readonly IPlatformBlockTracker _blocks;
+        private readonly IPlatformTrafficCounter _traffic;
 
         public AdminMonitoringService(
             IAdminRepository admin,
@@ -41,9 +42,11 @@ namespace ePriTrackerBackend.Services.Admin
             IEnumerable<IPlatformScraper> platforms,
             ILogger<AdminMonitoringService> logger,
             TimeProvider timeProvider = null,
-            IPlatformBlockTracker blockTracker = null)
+            IPlatformBlockTracker blockTracker = null,
+            IPlatformTrafficCounter traffic = null)
         {
             _blocks = blockTracker;
+            _traffic = traffic;
             _admin = admin ?? throw new ArgumentNullException(nameof(admin));
             _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
             _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
@@ -92,7 +95,8 @@ namespace ePriTrackerBackend.Services.Admin
                         DelistedProducts = products.Count(p => p.IsDelisted),
                         PausedUntil = block?.PausedUntil,
                         ConsecutiveBlocks = block?.ConsecutiveBlocks ?? 0,
-                        Operations = snapshot.Operations.Where(o => string.Equals(o.Platform, name, StringComparison.OrdinalIgnoreCase)).ToList()
+                        Operations = snapshot.Operations.Where(o => string.Equals(o.Platform, name, StringComparison.OrdinalIgnoreCase)).ToList(),
+                        Traffic = _traffic?.Get(name) ?? new PlatformTrafficStats()
                     };
                 }).ToList()
             };

@@ -75,24 +75,43 @@ namespace ePriTrackerBackend.Scraping.Core
         public const string PausedReason = "Paused by the platform's Retry-After – request not sent";
 
         private readonly MinIntervalGate _gate;
+        private readonly IPlatformTrafficCounter _traffic;
+        private readonly string _platform;
 
-        public RateLimitingHandler(MinIntervalGate gate)
+        /// <param name="traffic">Optional: counts the requests per platform for the Admin monitoring page.</param>
+        public RateLimitingHandler(MinIntervalGate gate, IPlatformTrafficCounter traffic = null, string platform = null)
         {
             _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+            _traffic = traffic;
+            _platform = platform;
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (_gate.IsPaused(out _))
+            {
+                _traffic?.RecordHeld(_platform);
                 return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { RequestMessage = request, ReasonPhrase = PausedReason };
+            }
 
             await _gate.WaitTurnAsync(cancellationToken);
-            var response = await base.SendAsync(request, cancellationToken);
+            HttpResponseMessage response;
+            try
+            {
+                response = await base.SendAsync(request, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                _traffic?.RecordResponse(_platform, null);   // no answer (network error, timeout)
+                throw;
+            }
+            _traffic?.RecordResponse(_platform, response.StatusCode);
 
             if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
                 && RetryAfterUntil(response, _gate.UtcNow) is { } until)
             {
                 _gate.PauseUntil(until);
+                if (_gate.IsPaused(out var pausedUntil)) _traffic?.RecordRetryAfter(_platform, pausedUntil);
             }
             return response;
         }
