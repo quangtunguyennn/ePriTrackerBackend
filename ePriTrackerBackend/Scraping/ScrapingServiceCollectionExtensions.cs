@@ -197,7 +197,7 @@ namespace ePriTrackerBackend.Scraping
         /// (missing → 0 = unlimited). The gate is a singleton PER PLATFORM, so every HttpClient of that platform
         /// (e.g. website + API) shares one pace.
         /// </summary>
-        private static IHttpClientBuilder AddPlatformHttpClient(this IServiceCollection services, string platform, string httpClientName, Action<HttpClient> configure)
+        internal static IHttpClientBuilder AddPlatformHttpClient(this IServiceCollection services, string platform, string httpClientName, Action<HttpClient> configure)
         {
             services.TryAddKeyedSingleton(platform, (sp, _) =>
             {

@@ -5,6 +5,8 @@ using ePriTrackerBackend.Services.Products;
 using ePriTrackerBackend.Services.Suggestions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using ePriTrackerBackend.Extensions;
 using System.Security.Claims;
 
 namespace ePriTrackerBackend.Controllers
@@ -232,6 +234,7 @@ namespace ePriTrackerBackend.Controllers
         }
 
         [HttpPost("trackDeal")]
+        [EnableRateLimiting(TrackRateLimit.PolicyName)] // 10 a minute per user
         [Authorize(Roles = "User")]
         public async Task<IActionResult> TrackDeal([FromBody] TrackDealDto request)
         {

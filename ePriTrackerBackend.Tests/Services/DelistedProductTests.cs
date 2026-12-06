@@ -21,6 +21,8 @@ namespace ePriTrackerBackend.Tests.Services
 
         private sealed class RecordingNotifications : INotificationService
         {
+            public void AddProductAddedNotification(Guid userId, Product product) { }
+            public void AddProductAddFailedNotification(Guid userId, string productLink, string reason) { }
             public List<Guid> Delisted { get; } = new();
             public Task ProcessPriceDropNotificationsAsync(Product product, decimal newPrice) => Task.CompletedTask;
             public Task PublishPendingAsync() => Task.CompletedTask;
@@ -217,7 +219,7 @@ namespace ePriTrackerBackend.Tests.Services
             var ctx = _db.Context;
             _tracking = new ProductTrackingService(
                 new UserRepository(ctx), new ProductRepository(ctx), new TrackedItemRepository(ctx), new EventRepository(ctx), new PriceHistoryRepository(ctx),
-                new SingleScraperResolver(_scraper), new EfUnitOfWork(ctx), NullLogger<ProductTrackingService>.Instance);
+                new SingleScraperResolver(_scraper), new EfUnitOfWork(ctx), new NewProductGate(), NullLogger<ProductTrackingService>.Instance);
 
             _db.AddUser("new@test.vn");
             _product = _db.AddProduct(Link, price: 1000);

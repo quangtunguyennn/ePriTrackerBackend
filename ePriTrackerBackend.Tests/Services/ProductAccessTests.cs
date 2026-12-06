@@ -83,7 +83,7 @@ namespace ePriTrackerBackend.Tests.Services
             var ctx = _db.Context;
             _tracking = new ProductTrackingService(
                 new UserRepository(ctx), new ProductRepository(ctx), new TrackedItemRepository(ctx), new EventRepository(ctx), new PriceHistoryRepository(ctx),
-                new SingleScraperResolver(new FakePlatformScraper()), new EfUnitOfWork(ctx), NullLogger<ProductTrackingService>.Instance);
+                new SingleScraperResolver(new FakePlatformScraper()), new EfUnitOfWork(ctx), new NewProductGate(), NullLogger<ProductTrackingService>.Instance);
 
             _owner = _db.AddUser("owner@test.vn");
             _stranger = _db.AddUser("stranger@test.vn");
@@ -121,6 +121,7 @@ namespace ePriTrackerBackend.Tests.Services
             builder.Services.AddSingleton<IProductTrackingService>(_tracking);
             builder.Services.AddSingleton<ISuggestionService>(ControllerSuggestions());
             builder.Services.AddSingleton<IYouTubeService>(new NoVideos());
+            builder.Services.AddSingleton(new TrackRequestQueue());
             builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuth>("test", _ => { });
             builder.Services.AddAuthorization();
             builder.Services.AddControllers().AddApplicationPart(typeof(ProductController).Assembly);
@@ -169,7 +170,7 @@ namespace ePriTrackerBackend.Tests.Services
             var claims = new List<Claim> { new(ClaimTypes.Name, email) };
             claims.AddRange(roles.Select(r => new Claim(ClaimTypes.Role, r)));
 
-            return new ProductController(_tracking, ControllerSuggestions(), new NoVideos())
+            return new ProductController(_tracking, ControllerSuggestions(), new NoVideos(), new TrackRequestQueue())
             {
                 ControllerContext = new ControllerContext
                 {

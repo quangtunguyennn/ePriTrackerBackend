@@ -116,4 +116,10 @@
   <data name="Failed to fetch Tiki data." xml:space="preserve">
     <value>Lấy dữ liệu Tiki thất bại.</value>
   </data>
+  <data name="We're getting this product from the store. It will appear in your list shortly – you'll get a notification." xml:space="preserve">
+    <value>Đang lấy thông tin sản phẩm từ sàn. Sản phẩm sẽ có trong danh sách sau ít giây – bạn sẽ nhận được thông báo.</value>
+  </data>
+  <data name="You already have many products being added. Please wait for them to finish." xml:space="preserve">
+    <value>Bạn đang có nhiều sản phẩm chờ thêm. Vui lòng đợi các sản phẩm đó xong.</value>
+  </data>
 </root>

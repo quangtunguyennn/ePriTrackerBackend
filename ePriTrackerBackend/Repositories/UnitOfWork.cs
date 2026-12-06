@@ -9,6 +9,9 @@ namespace ePriTrackerBackend.Repositories
     public interface IUnitOfWork
     {
         Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>Forgets every unsaved change (e.g. an insert rejected by a unique index) so later saves do not retry it.</summary>
+        void DiscardPendingChanges();
     }
 
     public class EfUnitOfWork : IUnitOfWork
@@ -21,5 +24,7 @@ namespace ePriTrackerBackend.Repositories
         }
 
         public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => _context.SaveChangesAsync(cancellationToken);
+
+        public void DiscardPendingChanges() => _context.ChangeTracker.Clear();
     }
 }

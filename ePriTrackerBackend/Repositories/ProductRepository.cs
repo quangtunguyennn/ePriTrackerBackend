@@ -79,5 +79,64 @@ namespace ePriTrackerBackend.Repositories
 
             return products.OrderBy(p => dueIds.IndexOf(p.ProductId)).ToList();
         }
+
+        public async Task<int> RecountTrackersAsync(Guid productId)
+        {
+            await _context.Product
+                .Where(p => p.ProductId == productId)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.ActiveTrackersCount,
+                    p => _context.Item.Count(i => i.ProductId == p.ProductId)));
+
+            return await _context.Product
+                .Where(p => p.ProductId == productId)
+                .Select(p => p.ActiveTrackersCount)
+                .FirstOrDefaultAsync();
+        }
+
+        public Task ActivateCrawlingAsync(Guid productId, DateTimeOffset now)
+            => _context.Product
+                .Where(p => p.ProductId == productId && (p.NextCrawlAt == null || p.CurrentTier == 4))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.NextCrawlAt, now)
+                    .SetProperty(p => p.CurrentTier, 3)
+                    .SetProperty(p => p.CrawlIntervalMinutes, 1440));
+
+        public async Task RaiseMaxTargetPriceAsync(Guid productId, decimal targetPrice)
+        {
+            // Compare-and-set on the value just read (only "=" in SQL – SQLite used by the tests cannot compare decimals):
+            // another user changed it in between → 0 rows → read again and retry.
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                var current = await _context.Product.AsNoTracking()
+                    .Where(p => p.ProductId == productId)
+                    .Select(p => new { p.MaxTargetPrice })
+                    .FirstOrDefaultAsync();
+                if (current == null || (current.MaxTargetPrice.HasValue && current.MaxTargetPrice.Value >= targetPrice)) return;
+
+                var expected = current.MaxTargetPrice;
+                int updated = await _context.Product
+                    .Where(p => p.ProductId == productId && p.MaxTargetPrice == expected)
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.MaxTargetPrice, targetPrice));
+                if (updated > 0) return;
+            }
+        }
+
+        public async Task<bool> DeactivateIfUntrackedAsync(Guid productId, DateTimeOffset now)
+        {
+            var nextCrawl = now.AddDays(30);
+            return await _context.Product
+                .Where(p => p.ProductId == productId && !_context.Item.Any(i => i.ProductId == p.ProductId))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.ActiveTrackersCount, 0)
+                    .SetProperty(p => p.CurrentTier, 4)
+                    .SetProperty(p => p.CrawlIntervalMinutes, 43200)
+                    .SetProperty(p => p.NextCrawlAt, nextCrawl)
+                    .SetProperty(p => p.MaxTargetPrice, (decimal?)null)) > 0;
+        }
+
+        public Task CrawlNowIfMaxTargetAsync(Guid productId, decimal removedTargetPrice, DateTimeOffset now)
+            => _context.Product
+                .Where(p => p.ProductId == productId && p.MaxTargetPrice == removedTargetPrice)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.NextCrawlAt, now));
     }
 }

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using ePriTrackerBackend.Models.DTOs;
 using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Repositories;
@@ -14,9 +15,21 @@ namespace ePriTrackerBackend.Services.Products
         AlreadyTracking
     }
 
+    /// <summary>Result of <see cref="IProductTrackingService.CheckAddProductAsync"/>.</summary>
+    /// <param name="NormalizedLink">The link as stored in the database.</param>
+    /// <param name="NeedsFetch">true when adding has to read the platform first (new product, or one flagged "gone from the platform").</param>
+    public sealed record AddProductCheck(string NormalizedLink, bool NeedsFetch);
+
     public interface IProductTrackingService
     {
-        Task AddProductAsync(string productLink, string userEmail, decimal? targetPrice = null);
+        /// <returns>The tracked product's id.</returns>
+        Task<Guid> AddProductAsync(string productLink, string userEmail, decimal? targetPrice = null);
+
+        /// <summary>
+        /// Validates the link without reading the platform. Throws the same errors as <see cref="AddProductAsync"/> for an empty
+        /// or unsupported link, so the caller can answer at once and queue only the slow part.
+        /// </summary>
+        Task<AddProductCheck> CheckAddProductAsync(string productLink);
         Task<TrackDealResult> TrackDealAsync(Guid userId, TrackDealDto deal);
         Task<List<TrackedProductDTO>> GetTrackedProductsAsync(string userEmail, string search = null);
         Task<PagedTrackedProductsResponse> GetTrackedProductsPageAsync(
@@ -41,6 +54,7 @@ namespace ePriTrackerBackend.Services.Products
         private readonly IPriceHistoryRepository _priceHistories;
         private readonly IPlatformScraperResolver _scrapers;
         private readonly IUnitOfWork _unitOfWork;
+        private readonly NewProductGate _newProducts;
         private readonly ILogger<ProductTrackingService> _logger;
 
         private static readonly TimeZoneInfo VietnamTz = GetVietnamTimeZone();
@@ -61,6 +75,7 @@ namespace ePriTrackerBackend.Services.Products
             IPriceHistoryRepository priceHistories,
             IPlatformScraperResolver scrapers,
             IUnitOfWork unitOfWork,
+            NewProductGate newProducts,
             ILogger<ProductTrackingService> logger)
         {
             _users = users ?? throw new ArgumentNullException(nameof(users));
@@ -70,110 +85,173 @@ namespace ePriTrackerBackend.Services.Products
             _priceHistories = priceHistories ?? throw new ArgumentNullException(nameof(priceHistories));
             _scrapers = scrapers ?? throw new ArgumentNullException(nameof(scrapers));
             _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
+            _newProducts = newProducts ?? throw new ArgumentNullException(nameof(newProducts));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         }
 
-        public async Task AddProductAsync(string productLink, string userEmail, decimal? targetPrice = null)
+        public async Task<AddProductCheck> CheckAddProductAsync(string productLink)
         {
+            if (string.IsNullOrWhiteSpace(productLink)) throw new ArgumentException("Product link is required.", nameof(productLink));
+            if (!TryResolveLink(productLink, out _, out var normalizedLink))
+                throw new Exception(InvalidLinkMessage);
+
+            var product = await _products.FindByLinkAsync(normalizedLink);
+            return new AddProductCheck(normalizedLink, product == null || product.IsDelisted);
+        }
+
+        public async Task<Guid> AddProductAsync(string productLink, string userEmail, decimal? targetPrice = null)
+        {
+            using var priority = ScrapePriority.UserFacing(); // user-initiated (request or track queue): platform requests go before background jobs'
             if (string.IsNullOrWhiteSpace(productLink)) throw new ArgumentException("Product link is required.", nameof(productLink));
             if (string.IsNullOrWhiteSpace(userEmail)) throw new ArgumentException("User email is required.", nameof(userEmail));
 
             var user = await _users.FindByEmailAsync(userEmail);
             if (user == null) throw new Exception("User not found.");
 
-            if (!_scrapers.TryResolve(productLink, out var scraper) || !scraper.TryNormalizeProductUrl(productLink, out var normalizedLink))
+            if (!TryResolveLink(productLink, out var scraper, out var normalizedLink))
                 throw new Exception(InvalidLinkMessage);
 
             var product = await _products.FindByLinkAsync(normalizedLink);
-            bool isNewProduct = false;
-
             if (product == null)
             {
-                isNewProduct = true;
-                product = await ScrapeNewProductAsync(scraper, normalizedLink);
-                _products.Add(product);
-                AddInitialPriceHistory(product);
+                product = await CreateProductOnceAsync(normalizedLink, () => ScrapeNewProductAsync(scraper, normalizedLink));
             }
             else if (product.IsDelisted)
             {
                 // Already flagged "gone from the platform": check again now – still removed → error, page is back → scraped normally again
                 await EnsureBackOnPlatformAsync(scraper, product);
+                await _unitOfWork.SaveChangesAsync();
             }
 
-            if (await _trackedItems.ExistsAsync(user.UserId, product.ProductId)) return;
+            if (await _trackedItems.ExistsAsync(user.UserId, product.ProductId)) return product.ProductId;
 
-            _trackedItems.Add(new Item
+            bool added = await SaveTrackerAsync(new Item
             {
                 UserId = user.UserId,
                 ProductId = product.ProductId,
                 InitialPrice = CurrentPriceOrNull(product),
                 TargetPrice = targetPrice
             });
+            if (!added) return product.ProductId; // double click: the other request saved the tracking row a moment earlier
 
-            // CRON JOB & TIER UPDATE
-            product.ActiveTrackersCount++;
-
-            if (product.ActiveTrackersCount == 1)
-            {
-                product.NextCrawlAt = GetNowVn(); // Vietnam time
-                product.CurrentTier = 3;
-                product.CrawlIntervalMinutes = 1440;
-            }
-
-            if (targetPrice.HasValue && (!product.MaxTargetPrice.HasValue || targetPrice.Value > product.MaxTargetPrice.Value))
-            {
-                product.MaxTargetPrice = targetPrice.Value;
-            }
-
-            if (!isNewProduct) _products.Update(product);
-
-            await _unitOfWork.SaveChangesAsync();
+            await AfterTrackerAddedAsync(product.ProductId, targetPrice);
             await LinkToCampaignEventAsync(productLink, product.ProductId);
+            return product.ProductId;
+        }
+
+        /// <summary>Supported platform + normalized link short enough for the unique column (<see cref="Product.ProductLinkMaxLength"/>).</summary>
+        private bool TryResolveLink(string productLink, out IPlatformScraper scraper, out string normalizedLink)
+        {
+            normalizedLink = null;
+            return _scrapers.TryResolve(productLink, out scraper)
+                && scraper.TryNormalizeProductUrl(productLink, out normalizedLink)
+                && normalizedLink.Length <= Product.ProductLinkMaxLength;
+        }
+
+        /// <summary>
+        /// Creates a product that is not in the database yet – once per link even when many users add it at the same moment
+        /// (<see cref="NewProductGate"/>): the first request scrapes and saves, the others wait and load the saved row.
+        /// </summary>
+        private async Task<Product> CreateProductOnceAsync(string normalizedLink, Func<Task<Product>> build)
+        {
+            await _newProducts.RunAsync(normalizedLink, () => SaveNewProductAsync(normalizedLink, build));
+            return await _products.FindByLinkAsync(normalizedLink)
+                ?? throw new InvalidOperationException("The new product was not saved.");
+        }
+
+        private async Task<Guid> SaveNewProductAsync(string normalizedLink, Func<Task<Product>> build)
+        {
+            // Saved by another request just before this creation started
+            var existing = await _products.FindByLinkAsync(normalizedLink);
+            if (existing != null) return existing.ProductId;
+
+            var product = await build();
+            _products.Add(product);
+            AddInitialPriceHistory(product);
+            try
+            {
+                await _unitOfWork.SaveChangesAsync();
+                return product.ProductId;
+            }
+            catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
+            {
+                // Another server instance saved the same link first → use its row
+                _unitOfWork.DiscardPendingChanges();
+                var winner = await _products.FindByLinkAsync(normalizedLink);
+                if (winner == null) throw;
+                return winner.ProductId;
+            }
+        }
+
+        /// <summary>Saves a tracking row; false when the user already tracks the product (unique index hit by a simultaneous request).</summary>
+        private async Task<bool> SaveTrackerAsync(Item item)
+        {
+            _trackedItems.Add(item);
+            try
+            {
+                await _unitOfWork.SaveChangesAsync();
+                return true;
+            }
+            catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
+            {
+                _unitOfWork.DiscardPendingChanges();
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Counter + crawl schedule after a tracking row was saved – each step one UPDATE statement, so users adding the same
+        /// product at the same moment cannot overwrite each other (see <see cref="IProductRepository.RecountTrackersAsync"/>).
+        /// </summary>
+        private async Task AfterTrackerAddedAsync(Guid productId, decimal? targetPrice)
+        {
+            await _products.RecountTrackersAsync(productId);
+            await _products.ActivateCrawlingAsync(productId, GetNowVn()); // Vietnam time; no-op when already scheduled
+            if (targetPrice.HasValue) await _products.RaiseMaxTargetPriceAsync(productId, targetPrice.Value);
         }
 
         public async Task<TrackDealResult> TrackDealAsync(Guid userId, TrackDealDto deal)
         {
-            if (!_scrapers.TryResolve(deal.ProductLink, out var scraper) || !scraper.TryNormalizeProductUrl(deal.ProductLink, out var normalizedLink))
+            using var priority = ScrapePriority.UserFacing(); // a user is waiting: platform requests go before background jobs'
+            if (!TryResolveLink(deal.ProductLink, out var scraper, out var normalizedLink))
                 throw new Exception(InvalidLinkMessage);
 
             var product = await _products.FindByLinkAsync(normalizedLink);
-            bool isNewProduct = false;
 
             if (product == null)
             {
-                isNewProduct = true;
-                product = await TryScrapeNewProductAsync(scraper, normalizedLink) ?? ProductFromDeal(deal, normalizedLink);
-                _products.Add(product);
-                AddInitialPriceHistory(product);
+                // Product page scraped for the regular price; scrape error → the deal's own information
+                async Task<Product> Build() => await TryScrapeNewProductAsync(scraper, normalizedLink) ?? ProductFromDeal(deal, normalizedLink);
+                try
+                {
+                    product = await CreateProductOnceAsync(normalizedLink, Build);
+                }
+                catch (Exception ex) when (ex is not DbUpdateException)
+                {
+                    // Joined a creation started by "add product", whose scrape failed – that path has no fallback, this one does
+                    product = await CreateProductOnceAsync(normalizedLink, Build);
+                }
             }
             else if (product.IsDelisted)
             {
                 // A deal running on the platform = the product is on sale again → remove the flag, the price job crawls it right away
                 Reactivate(product);
+                await _unitOfWork.SaveChangesAsync();
             }
 
             if (await _trackedItems.ExistsAsync(userId, product.ProductId))
                 return TrackDealResult.AlreadyTracking;
 
-            _trackedItems.Add(new Item
+            bool added = await SaveTrackerAsync(new Item
             {
                 ItemId = Guid.NewGuid(),
                 UserId = userId,
                 ProductId = product.ProductId,
                 InitialPrice = CurrentPriceOrNull(product)
             });
+            if (!added) return TrackDealResult.AlreadyTracking;
 
-            product.ActiveTrackersCount++;
-            if (product.ActiveTrackersCount == 1)
-            {
-                product.NextCrawlAt = GetNowVn(); // Vietnam time
-                product.CurrentTier = 3;
-                product.CrawlIntervalMinutes = 1440;
-            }
-
-            if (!isNewProduct) _products.Update(product);
-
-            await _unitOfWork.SaveChangesAsync();
+            await AfterTrackerAddedAsync(product.ProductId, targetPrice: null);
             return TrackDealResult.Added;
         }
 
@@ -186,27 +264,20 @@ namespace ePriTrackerBackend.Services.Products
             if (item == null) throw new Exception("This product is not in your tracking list.");
 
             _trackedItems.Remove(item);
+            await _unitOfWork.SaveChangesAsync();
 
-            // Tracked version: FindByIdAsync (AsNoTracking) + Update() conflicts when the DbContext already holds this product
-            var product = await _products.FindForUpdateAsync(productId);
-            if (product != null && product.ActiveTrackersCount > 0)
+            // Counter and schedule in single UPDATE statements (see AfterTrackerAddedAsync)
+            var nowVn = GetNowVn(); // Vietnam time
+            int remaining = await _products.RecountTrackersAsync(productId);
+            if (remaining == 0)
             {
-                product.ActiveTrackersCount--;
-
-                if (product.ActiveTrackersCount == 0)
-                {
-                    product.CurrentTier = 4;
-                    product.CrawlIntervalMinutes = 43200;
-                    product.NextCrawlAt = GetNowVn().AddDays(30); // Vietnam time
-                    product.MaxTargetPrice = null;
-                }
-                else if (item.TargetPrice.HasValue && product.MaxTargetPrice == item.TargetPrice.Value)
-                {
-                    product.NextCrawlAt = GetNowVn(); // Vietnam time
-                }
+                await _products.DeactivateIfUntrackedAsync(productId, nowVn);
+            }
+            else if (item.TargetPrice.HasValue)
+            {
+                await _products.CrawlNowIfMaxTargetAsync(productId, item.TargetPrice.Value, nowVn);
             }
 
-            await _unitOfWork.SaveChangesAsync();
             return true;
         }
 

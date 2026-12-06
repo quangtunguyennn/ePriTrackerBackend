@@ -1,10 +1,13 @@
-﻿using ePriTrackerBackend.Models.DTOs;
+﻿using System.Security.Claims;
+using ePriTrackerBackend.Models.DTOs;
 using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Services.Products;
 using ePriTrackerBackend.Services.Suggestions;
 using ePriTrackerBackend.Services.YouTube;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using ePriTrackerBackend.Extensions;
 
 namespace ePriTrackerBackend.Controllers
 {
@@ -14,15 +17,22 @@ namespace ePriTrackerBackend.Controllers
     {
         private readonly IProductTrackingService _tracking;
         private readonly ISuggestionService _suggestions;
-        private readonly IYouTubeService _youTubeService; 
+        private readonly IYouTubeService _youTubeService;
+        private readonly TrackRequestQueue _trackQueue;
+
+        public const string QueuedMessage = "We're getting this product from the store. It will appear in your list shortly – you'll get a notification.";
+        public const string TooManyPendingMessage = "You already have many products being added. Please wait for them to finish.";
+
         public ProductController(
             IProductTrackingService tracking,
             ISuggestionService suggestions,
-            IYouTubeService youTubeService)
+            IYouTubeService youTubeService,
+            TrackRequestQueue trackQueue)
         {
             _tracking = tracking;
             _suggestions = suggestions;
             _youTubeService = youTubeService;
+            _trackQueue = trackQueue;
         }
         // Request body for adding a product
         public class AddProductRequest
@@ -31,8 +41,11 @@ namespace ePriTrackerBackend.Controllers
             public decimal? TargetPrice { get; set; }
         }
 
-        // Add a product to the user's tracking list
+        // Add a product to the user's tracking list.
+        // Product already in the database → added now, 200. New link (or product flagged as removed) → the platform must be read first:
+        // queued, 202 { message, status: "queued" }, and a bell notification follows when it is added or fails.
         [HttpPost("/api/product/add")]
+        [EnableRateLimiting(TrackRateLimit.PolicyName)] // 10 a minute per user
         [Authorize(Roles = "User")]
         public async Task<IActionResult> AddProduct([FromBody] AddProductRequest request)
         {
@@ -41,10 +54,19 @@ namespace ePriTrackerBackend.Controllers
                 var userEmail = User?.Identity?.Name;
                 if (string.IsNullOrEmpty(userEmail)) return Unauthorized();
 
-                // Pass request.TargetPrice to AddProductAsync
-                await _tracking.AddProductAsync(request.ProductLink, userEmail, request.TargetPrice);
+                var check = await _tracking.CheckAddProductAsync(request?.ProductLink); // invalid link → error at once, as before
+                if (!check.NeedsFetch)
+                {
+                    await _tracking.AddProductAsync(request.ProductLink, userEmail, request.TargetPrice);
+                    return Ok(new { message = "Product added to your tracking list!" });
+                }
 
-                return Ok(new { message = "Product added to your tracking list!" });
+                if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+                var queued = _trackQueue.TryEnqueue(new TrackRequest(userId, userEmail, request.ProductLink, check.NormalizedLink, request.TargetPrice));
+                if (queued == TrackEnqueueResult.TooManyPending)
+                    return StatusCode(StatusCodes.Status429TooManyRequests, new { message = TooManyPendingMessage });
+
+                return Accepted(new { message = QueuedMessage, status = "queued" });
             }
             catch (Exception ex)
             {

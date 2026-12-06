@@ -70,6 +70,16 @@ namespace ePriTrackerBackend.Models.Context
             modelBuilder.Entity<Product>()
                 .HasIndex(p => new { p.NextCrawlAt, p.ActiveTrackersCount });
 
+            // One row per product link and one tracking row per user + product, enforced by the database: two requests adding
+            // the same link (or a double click) at the same moment cannot create duplicates – the second insert fails and the
+            // service reuses the row that won. The link needs a length limit to be indexable (normalized links are < 400 chars).
+            modelBuilder.Entity<Product>()
+                .Property(p => p.ProductLink).HasMaxLength(Models.Entities.Product.ProductLinkMaxLength);
+            modelBuilder.Entity<Product>()
+                .HasIndex(p => p.ProductLink).IsUnique();
+            modelBuilder.Entity<Item>()
+                .HasIndex(i => new { i.UserId, i.ProductId }).IsUnique();
+
             // 3. Index for listing a user's notifications (newest first)
             modelBuilder.Entity<Notification>()
                 .HasIndex(n => new { n.UserId, n.CreatedAt });

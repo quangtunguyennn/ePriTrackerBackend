@@ -5,6 +5,7 @@ using ePriTrackerBackend.Services.Notification;
 using ePriTrackerBackend.Models.Context;
 using ePriTrackerBackend.Repositories;
 using ePriTrackerBackend.Scraping;
+using ePriTrackerBackend.Scraping.LoadTest;
 using ePriTrackerBackend.Services;
 using ePriTrackerBackend.Services.Events;
 using ePriTrackerBackend.Services.PriceCronJob;
@@ -73,12 +74,15 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // add product / track deal: 10 a minute per user by default ("Tracking:PermitPerMinute" – raised only by the load test run)
+    options.AddTrackPolicy(builder.Configuration.GetValue<int?>("Tracking:PermitPerMinute") ?? TrackRateLimit.PermitPerMinute);
 });
 
 // ==========================================
 // 3. REPOSITORIES & SERVICES (DI)
 // ==========================================
 builder.Services.AddScraping();             // Telemetry, e-commerce platforms (Strategy), platform resolver
+builder.Services.AddLoadTestPlatform(builder.Configuration); // fake store for k6 – only when "LoadTest:FakePlatform" = true (off by default)
 builder.Services.AddRepositories();         // Database access
 builder.Services.AddApplicationServices();  // Business logic, notifications + Hangfire job entry points
 // Localization: the "message" returned to the FE is translated by Accept-Language (en by default, vi) – translations in Resources/SharedMessages.vi.resx
@@ -160,7 +164,6 @@ else
 app.UseApiResponseCompression();
 app.UseHttpsRedirection();
 app.UseCors(CorsConfiguration.PolicyName);
-app.UseRateLimiter();
 
 // Request text language (UICulture) comes from the Accept-Language header (sent by the FE EN | VI switch); unknown/missing → English.
 // ONLY UICulture changes: Culture (number/date formats used while scraping and parsing prices) stays as before, independent of the user.
@@ -174,6 +177,8 @@ app.UseRequestLocalization(new RequestLocalizationOptions
 });
 
 app.UseAuthentication();
+// After authentication: the "track" policy is partitioned by the signed-in user ("auth" is per IP, unaffected by the position)
+app.UseRateLimiter();
 app.UseAuthorization();
 
 // Hangfire dashboard (URL: https://localhost:<port>/hangfire) – dev machines only. Its default filter trusts "local" requests,
