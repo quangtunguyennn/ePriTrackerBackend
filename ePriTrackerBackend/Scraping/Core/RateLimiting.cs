@@ -1,14 +1,21 @@
+using System.Net;
+
 namespace ePriTrackerBackend.Scraping.Core
 {
     /// <summary>
     /// Ensures requests to the same platform start at least <see cref="MinInterval"/> apart (measured from request start).
     /// One instance per platform, shared by every HttpClient of that platform. MinInterval = 0 → no limit.
+    /// Also remembers a pause asked for by the platform itself (Retry-After on 429/503): until it ends no request is sent.
     /// </summary>
     public sealed class MinIntervalGate
     {
+        /// <summary>Longest pause honoured from one Retry-After: a longer value is capped so a mistake cannot stop a platform for hours.</summary>
+        public static readonly TimeSpan MaxRetryAfter = TimeSpan.FromMinutes(15);
+
         private readonly TimeProvider _time;
         private readonly SemaphoreSlim _lock = new(1, 1);
         private DateTimeOffset _nextAllowed = DateTimeOffset.MinValue;
+        private long _pausedUntilTicks;   // UtcTicks; read/written with Interlocked
 
         public MinIntervalGate(TimeSpan minInterval, TimeProvider timeProvider = null)
         {
@@ -17,6 +24,28 @@ namespace ePriTrackerBackend.Scraping.Core
         }
 
         public TimeSpan MinInterval { get; }
+
+        public DateTimeOffset UtcNow => _time.GetUtcNow();
+
+        /// <summary>The platform asked us to wait (Retry-After) and the wait is not over.</summary>
+        public bool IsPaused(out DateTimeOffset until)
+        {
+            until = new DateTimeOffset(Interlocked.Read(ref _pausedUntilTicks), TimeSpan.Zero);
+            return until > _time.GetUtcNow();
+        }
+
+        /// <summary>Stops sending until <paramref name="until"/> (capped at <see cref="MaxRetryAfter"/>; an earlier pause never shortens a longer one).</summary>
+        public void PauseUntil(DateTimeOffset until)
+        {
+            var cap = _time.GetUtcNow() + MaxRetryAfter;
+            long ticks = (until > cap ? cap : until).UtcTicks;
+            long current;
+            do
+            {
+                current = Interlocked.Read(ref _pausedUntilTicks);
+                if (ticks <= current) return;
+            } while (Interlocked.CompareExchange(ref _pausedUntilTicks, ticks, current) != current);
+        }
 
         public async Task WaitTurnAsync(CancellationToken cancellationToken = default)
         {
@@ -36,9 +65,15 @@ namespace ePriTrackerBackend.Scraping.Core
         }
     }
 
-    /// <summary>Added to a named HttpClient pipeline: waits for its turn before sending the request.</summary>
+    /// <summary>
+    /// Added to a named HttpClient pipeline: waits for its turn before sending the request, and honours Retry-After.
+    /// While the platform's pause is running, requests are answered at once with a local 429 (nothing is sent to the platform),
+    /// so callers treat them like any other "blocked" answer (keep the old price, try again later).
+    /// </summary>
     public sealed class RateLimitingHandler : DelegatingHandler
     {
+        public const string PausedReason = "Paused by the platform's Retry-After – request not sent";
+
         private readonly MinIntervalGate _gate;
 
         public RateLimitingHandler(MinIntervalGate gate)
@@ -48,8 +83,26 @@ namespace ePriTrackerBackend.Scraping.Core
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (_gate.IsPaused(out _))
+                return new HttpResponseMessage(HttpStatusCode.TooManyRequests) { RequestMessage = request, ReasonPhrase = PausedReason };
+
             await _gate.WaitTurnAsync(cancellationToken);
-            return await base.SendAsync(request, cancellationToken);
+            var response = await base.SendAsync(request, cancellationToken);
+
+            if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
+                && RetryAfterUntil(response, _gate.UtcNow) is { } until)
+            {
+                _gate.PauseUntil(until);
+            }
+            return response;
+        }
+
+        /// <summary>Retry-After as an absolute time: "120" (seconds) or an HTTP date. Null when missing or in the past.</summary>
+        public static DateTimeOffset? RetryAfterUntil(HttpResponseMessage response, DateTimeOffset now)
+        {
+            var retryAfter = response.Headers.RetryAfter;
+            DateTimeOffset? until = retryAfter?.Delta is { } delta ? now + delta : retryAfter?.Date;
+            return until > now ? until : null;
         }
     }
 }

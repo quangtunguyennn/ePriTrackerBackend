@@ -42,7 +42,7 @@ namespace ePriTrackerBackend.Scraping
             // Tiki HttpClient via IHttpClientFactory (rate limit from configuration, unlimited by default)
             services.AddPlatformHttpClient(TikiScraper.PlatformName, TikiHttpFetchStrategy.HttpClientName, client =>
             {
-                client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+                client.DefaultRequestHeaders.Add("User-Agent", ScraperIdentity.UserAgent);
                 client.DefaultRequestHeaders.Add("Accept", "application/json");
             });
 
@@ -74,7 +74,7 @@ namespace ePriTrackerBackend.Scraping
             // HTML pages with JSON-LD – no Playwright needed. Rate limit from "Scraping:Platforms:CellphoneS:MinIntervalMs".
             services.AddPlatformHttpClient(CellphoneSScraper.PlatformName, CellphoneSScraper.PlatformName, client =>
             {
-                client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+                client.DefaultRequestHeaders.Add("User-Agent", ScraperIdentity.UserAgent);
                 client.DefaultRequestHeaders.Add("Accept", "text/html,application/xhtml+xml");
                 client.DefaultRequestHeaders.Add("Accept-Language", "vi-VN,vi;q=0.9");
             });
@@ -99,7 +99,7 @@ namespace ePriTrackerBackend.Scraping
             {
                 client.BaseAddress = new Uri(CellphoneSApi.BaseAddress);
                 client.Timeout = TimeSpan.FromSeconds(20);
-                client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+                client.DefaultRequestHeaders.Add("User-Agent", ScraperIdentity.UserAgent);
                 client.DefaultRequestHeaders.Add("Accept", "application/json");
                 client.DefaultRequestHeaders.Add("Origin", "https://cellphones.com.vn");
                 client.DefaultRequestHeaders.Add("Referer", "https://cellphones.com.vn/");
@@ -130,7 +130,7 @@ namespace ePriTrackerBackend.Scraping
             // HTML pages with JSON-LD – uses HtmlJsonLdFetchStrategy like CellphoneS
             services.AddPlatformHttpClient(HacomScraper.PlatformName, HacomScraper.PlatformName, client =>
             {
-                client.DefaultRequestHeaders.Add("User-Agent", HacomScraper.HonestUserAgent);
+                client.DefaultRequestHeaders.Add("User-Agent", ScraperIdentity.UserAgent);
                 client.DefaultRequestHeaders.Add("Accept", "text/html,application/xhtml+xml");
                 client.DefaultRequestHeaders.Add("Accept-Language", "vi-VN,vi;q=0.9");
             });
@@ -151,7 +151,7 @@ namespace ePriTrackerBackend.Scraping
             // Auto-published events: the /deal page API (called like a browser does; on error the page is opened with Playwright), same rate limit as the HACOM website
             services.AddPlatformHttpClient(HacomScraper.PlatformName, HacomEventSource.HttpClientName, client =>
             {
-                client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+                client.DefaultRequestHeaders.Add("User-Agent", ScraperIdentity.UserAgent);
                 client.DefaultRequestHeaders.Add("Accept", "application/json, text/plain, */*");
                 client.DefaultRequestHeaders.Add("Origin", "https://hacom.vn");
                 client.DefaultRequestHeaders.Add("Referer", HacomEventSource.DealPageUrl);
@@ -167,7 +167,7 @@ namespace ePriTrackerBackend.Scraping
             // Product pages with JSON-LD (Product + Offer) → HtmlJsonLdFetchStrategy; search reads HTML with the same HttpClient
             services.AddPlatformHttpClient(GearvnScraper.PlatformName, GearvnScraper.PlatformName, client =>
             {
-                client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+                client.DefaultRequestHeaders.Add("User-Agent", ScraperIdentity.UserAgent);
                 client.DefaultRequestHeaders.Add("Accept", "text/html,application/xhtml+xml");
                 client.DefaultRequestHeaders.Add("Accept-Language", "vi-VN,vi;q=0.9");
             });
