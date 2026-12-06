@@ -56,6 +56,10 @@ namespace ePriTrackerBackend.Extensions
             services.AddSingleton<ISuggestionMatcher, SuggestionMatcher>(); // Suggestion algorithm, stateless
             services.AddSingleton<ISuggestionFinder, SuggestionFinder>();   // Searches + filters suggestions, shared by lazy loading and jobs
             services.AddScoped<ISuggestionService, SuggestionService>();
+            // Stale suggestions are refreshed in the background (the user gets the old ones at once)
+            services.AddSingleton<SuggestionRefreshQueue>();
+            services.AddSingleton<ISuggestionRefreshQueue>(sp => sp.GetRequiredService<SuggestionRefreshQueue>());
+            services.AddHostedService<SuggestionRefreshWorker>();
 
             // Price chart, video reviews (YouTube Data API – needs "YouTubeApiKey")
             services.AddScoped<IPriceHistoryService, PriceHistoryService>();

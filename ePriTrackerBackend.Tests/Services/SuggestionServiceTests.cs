@@ -4,6 +4,7 @@ using ePriTrackerBackend.Scraping.Abstractions;
 using ePriTrackerBackend.Services.Suggestions;
 using ePriTrackerBackend.Tests.Helpers;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ePriTrackerBackend.Tests.Services
@@ -41,6 +42,109 @@ namespace ePriTrackerBackend.Tests.Services
             SuggestionProductId = Guid.NewGuid(), ProductId = product.ProductId, ProductName = name, Price = price, ImageURL = "i", ProductLink = "l",
             LastUpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-ageMinutes)
         };
+
+        private SuggestionService ServiceWith(ISuggestionRefreshQueue queue)
+        {
+            var ctx = _db.Context;
+            return new SuggestionService(new ProductRepository(ctx), new SuggestionRepository(ctx), _finder, new EfUnitOfWork(ctx), new SingleScraperResolver(new FakePlatformScraper()),
+                new ConfigurationBuilder().Build(), NullLogger<SuggestionService>.Instance, queue);
+        }
+
+        [Fact]
+        public async Task StaleSuggestions_AreReturnedAtOnce_AndRefreshedInTheBackground()
+        {
+            var queue = new SuggestionRefreshQueue();
+            var service = ServiceWith(queue);
+            var product = _db.AddProduct("https://fake.vn/a-p1.html");
+            _db.Context.SuggestionProduct.Add(Suggestion(product, "Old", 500, ageMinutes: 60));
+            _db.Context.SaveChanges();
+            _finder.Behavior = p => new() { Suggestion(p, "New", 400) };
+
+            var result = await service.GetSuggestionsAsync(product.ProductId);
+
+            Assert.Equal("Old", Assert.Single(result).ProductName);   // no waiting for the platforms
+            Assert.Equal(0, _finder.Calls);
+            Assert.Equal(1, queue.Count);
+
+            await service.GetSuggestionsAsync(product.ProductId);       // opened again before the refresh ran: not queued twice
+            Assert.Equal(1, queue.Count);
+
+            await service.RefreshIfStaleAsync(product.ProductId);       // what the background worker does
+            Assert.Equal("New", Assert.Single(await service.GetSuggestionsAsync(product.ProductId)).ProductName);
+            Assert.Equal(1, _finder.Calls);
+        }
+
+        [Fact]
+        public async Task FirstVisit_WithoutSuggestions_StillScrapesNow()
+        {
+            var queue = new SuggestionRefreshQueue();
+            var product = _db.AddProduct("https://fake.vn/a-p1.html");
+            _finder.Behavior = p => new() { Suggestion(p, "New", 400) };
+
+            var result = await ServiceWith(queue).GetSuggestionsAsync(product.ProductId);
+
+            Assert.Equal("New", Assert.Single(result).ProductName);    // never an empty first page
+            Assert.Equal(0, queue.Count);
+        }
+
+        [Fact]
+        public async Task RefreshIfStale_SkipsSuggestionsThatAreFreshAgain()
+        {
+            var product = _db.AddProduct("https://fake.vn/a-p1.html");
+            _db.Context.SuggestionProduct.Add(Suggestion(product, "Fresh", 500, ageMinutes: 1));
+            _db.Context.SaveChanges();
+
+            await ServiceWith(new SuggestionRefreshQueue()).RefreshIfStaleAsync(product.ProductId);
+
+            Assert.Equal(0, _finder.Calls);   // someone refreshed it while it waited in the queue
+        }
+
+        [Fact]
+        public void Queue_DropsDuplicatesAndOverflow()
+        {
+            var queue = new SuggestionRefreshQueue();
+            var id = Guid.NewGuid();
+            Assert.True(queue.Enqueue(id));
+            Assert.False(queue.Enqueue(id));
+            queue.Done(id);
+            Assert.True(queue.Enqueue(id));                              // may be queued again once processed
+
+            // No worker reads in this test, so the first id occupies two slots of the channel
+            for (int i = 2; i < SuggestionRefreshQueue.Capacity; i++) Assert.True(queue.Enqueue(Guid.NewGuid()));
+            Assert.False(queue.Enqueue(Guid.NewGuid()));                 // full → dropped, the next visit queues it again
+        }
+
+        private sealed class RecordingSuggestions : ISuggestionService
+        {
+            public readonly System.Collections.Concurrent.ConcurrentBag<Guid> Refreshed = new();
+            public Task<List<ePriTrackerBackend.Models.DTOs.SuggestionProductDTO>> GetSuggestionsAsync(Guid productId) => throw new NotSupportedException();
+            public Task<List<ePriTrackerBackend.Models.DTOs.SuggestionProductDTO>> RefreshSuggestionsAsync(Guid productId) => throw new NotSupportedException();
+            public Task RefreshIfStaleAsync(Guid productId)
+            {
+                Refreshed.Add(productId);
+                return productId == Guid.Empty ? throw new InvalidOperationException("boom") : Task.CompletedTask;
+            }
+        }
+
+        [Fact]
+        public async Task Worker_ProcessesTheQueue_AndSurvivesErrors()
+        {
+            var recorder = new RecordingSuggestions();
+            var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+            Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddScoped<ISuggestionService>(services, _ => recorder);
+            using var provider = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+            var queue = new SuggestionRefreshQueue();
+            var worker = new SuggestionRefreshWorker(queue, provider.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), NullLogger<SuggestionRefreshWorker>.Instance);
+
+            var ids = new[] { Guid.Empty, Guid.NewGuid(), Guid.NewGuid() };   // the first one throws
+            foreach (var id in ids) queue.Enqueue(id);
+            await worker.StartAsync(default);
+            for (int i = 0; i < 100 && (recorder.Refreshed.Count < ids.Length || queue.Count > 0); i++) await Task.Delay(20);
+            await worker.StopAsync(default);
+
+            Assert.Equal(ids.OrderBy(x => x), recorder.Refreshed.OrderBy(x => x));
+            Assert.Equal(0, queue.Count);   // all marked done, even the failed one
+        }
 
         [Fact]
         public async Task Dto_HasPlatform_DerivedFromLink()

@@ -33,6 +33,64 @@ namespace ePriTrackerBackend.Tests.Scraping
         private static TikiScraper Create(FakeFetcher? fetcher = null, FakeBrowser? browser = null)
             => new TikiScraper(fetcher ?? new FakeFetcher(_ => Json("{}")), browser ?? new FakeBrowser(() => Json("{}")), NullLogger<TikiScraper>.Instance);
 
+        private static BatchPriceRequest Req(string id) => new() { ProductUrl = TikiUrlParser.NormalizeProductUrl(id) };
+
+        // Listing API item for one ID (subset of the real fields, checked 06/12/2026)
+        private static string Item(string id, int price, string status = "available")
+            => $$"""{"id":{{id}},"name":"P{{id}}","price":{{price}},"original_price":{{price + 1000}},"thumbnail_url":"https://salt.tikicdn.com/{{id}}.jpg","inventory_status":"{{status}}"}""";
+
+        private static IEnumerable<string> IdsIn(string path)
+            => path.Split("ids=")[1].Split('&')[0].Split(',');
+
+        [Fact]
+        public async Task BatchPrices_OneRequestForManyProducts_AndMapsFields()
+        {
+            var fetcher = new FakeFetcher(path => Json($$"""{"data":[{{Item("1", 100000)}},{{Item("2", 200000, "out_of_stock")}}]}"""));
+            var scraper = Create(fetcher);
+
+            var result = await scraper.GetCurrentPricesAsync(new[] { Req("1"), Req("2"), Req("3") });
+
+            var call = Assert.Single(fetcher.Calls);
+            Assert.Equal(new[] { "1", "2", "3" }, IdsIn(call.Path));
+            Assert.Contains("limit=3", call.Path);
+            var first = result[Req("1").ProductUrl].Product;
+            Assert.Equal(100000m, first.Price);
+            Assert.Equal(101000m, first.OriginalPrice);
+            Assert.True(first.IsInStock);
+            Assert.Equal(TikiUrlParser.NormalizeProductUrl("1"), first.Url);
+            Assert.False(result[Req("2").ProductUrl].Product.IsInStock);     // inventory_status out_of_stock
+            Assert.False(result.ContainsKey(Req("3").ProductUrl));           // not returned → the price job fetches it alone
+            Assert.Equal("1", result[Req("1").ProductUrl].PlatformProductId);
+        }
+
+        [Fact]
+        public async Task BatchPrices_SplitIntoBatchesOf40()
+        {
+            var fetcher = new FakeFetcher(path => Json("{\"data\":[" + string.Join(",", IdsIn(path).Select(id => Item(id, 1000))) + "]}"));
+            var ids = Enumerable.Range(1, 45).Select(i => i.ToString()).ToList();
+
+            var result = await Create(fetcher).GetCurrentPricesAsync(ids.Select(Req).ToList());
+
+            Assert.Equal(2, fetcher.Calls.Count);
+            Assert.Equal(TikiScraper.BatchSize, IdsIn(fetcher.Calls[0].Path).Count());
+            Assert.Equal(45, result.Count);
+        }
+
+        [Fact]
+        public async Task BatchPrices_OneFailedBatchIsSkipped_AllFailedThrows()
+        {
+            var calls = 0;
+            var partly = new FakeFetcher(path => ++calls == 1 ? throw new HttpRequestException("403", null, System.Net.HttpStatusCode.Forbidden)
+                : Json("{\"data\":[" + string.Join(",", IdsIn(path).Select(id => Item(id, 1000))) + "]}"));
+            var ids = Enumerable.Range(1, 45).Select(i => Req(i.ToString())).ToList();
+
+            var result = await Create(partly).GetCurrentPricesAsync(ids);
+            Assert.Equal(5, result.Count);                                     // second batch only
+
+            var broken = new FakeFetcher(_ => throw new HttpRequestException("timeout"));
+            await Assert.ThrowsAsync<HttpRequestException>(() => Create(broken).GetCurrentPricesAsync(ids));
+        }
+
         [Fact]
         public void IdentifiesItselfAsTiki()
         {

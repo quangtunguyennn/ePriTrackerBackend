@@ -12,10 +12,17 @@ namespace ePriTrackerBackend.Services.Suggestions
     public interface ISuggestionService
     {
         /// <summary>
-        /// Called when the detail page opens: suggestions updated within "Suggestions:RefreshCooldownMinutes" (default 30 minutes) → returned as is;
-        /// older or missing → scrape fresh ones and replace the old ones. Scrape error / no results → keep the old ones. No background job.
+        /// Called when the detail page opens:
+        /// - updated within "Suggestions:RefreshCooldownMinutes" (default 30 minutes) → returned as is;
+        /// - older → the old ones are returned AT ONCE and the product is refreshed in the background (<see cref="ISuggestionRefreshQueue"/>),
+        ///   so the user never waits for four platforms; the next visit shows the new ones;
+        /// - none yet (first visit) → scraped now, so the page does not show an empty list.
+        /// Scrape error / no results → keep the old ones.
         /// </summary>
         Task<List<SuggestionProductDTO>> GetSuggestionsAsync(Guid productId);
+
+        /// <summary>Background worker entry: refreshes the product's suggestions unless another request just did.</summary>
+        Task RefreshIfStaleAsync(Guid productId);
 
         /// <summary>Forces a re-scrape and replaces all old suggestions.</summary>
         /// <exception cref="Exception">The original product was not found.</exception>
@@ -37,7 +44,9 @@ namespace ePriTrackerBackend.Services.Suggestions
         private readonly IUnitOfWork _unitOfWork;
         private readonly IPlatformScraperResolver _scrapers; // only used to attach the platform name to each suggestion
         private readonly ILogger<SuggestionService> _logger;
+        private readonly ISuggestionRefreshQueue _refreshQueue;
 
+        /// <param name="refreshQueue">Optional: without it stale suggestions are refreshed while the request waits (the old behaviour).</param>
         public SuggestionService(
             IProductRepository products,
             ISuggestionRepository suggestions,
@@ -45,8 +54,10 @@ namespace ePriTrackerBackend.Services.Suggestions
             IUnitOfWork unitOfWork,
             IPlatformScraperResolver scrapers,
             IConfiguration configuration,
-            ILogger<SuggestionService> logger)
+            ILogger<SuggestionService> logger,
+            ISuggestionRefreshQueue refreshQueue = null)
         {
+            _refreshQueue = refreshQueue;
             if (configuration == null) throw new ArgumentNullException(nameof(configuration));
             _refreshCooldown = TimeSpan.FromMinutes(Math.Max(0, configuration.GetValue("Suggestions:RefreshCooldownMinutes", DefaultRefreshCooldownMinutes)));
             _products = products ?? throw new ArgumentNullException(nameof(products));
@@ -62,6 +73,23 @@ namespace ePriTrackerBackend.Services.Suggestions
             var suggestions = await _suggestions.GetByProductIdAsync(productId);
             if (IsFresh(suggestions)) return ToDtos(suggestions);
 
+            // Stale: answer with what we have and refresh in the background
+            if (suggestions.Any() && _refreshQueue != null)
+            {
+                if (_refreshQueue.Enqueue(productId))
+                    _logger.LogInformation("Suggestions for product {ProductId} are stale – returned the old ones, refresh queued", productId);
+                return ToDtos(suggestions);
+            }
+
+            return await RefreshLockedAsync(productId);
+        }
+
+        public async Task RefreshIfStaleAsync(Guid productId) => await RefreshLockedAsync(productId);
+
+        /// <summary>Scrapes and replaces the suggestions unless they became fresh while waiting for the per-product lock.</summary>
+        private async Task<List<SuggestionProductDTO>> RefreshLockedAsync(Guid productId)
+        {
+            List<SuggestionProduct> suggestions;
             var gate = RefreshLocks.GetOrAdd(productId, _ => new SemaphoreSlim(1, 1));
             await gate.WaitAsync();
             try
