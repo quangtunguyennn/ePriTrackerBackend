@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using ePriTrackerBackend.Scraping.Abstractions;
 using ePriTrackerBackend.Scraping.Core;
@@ -10,9 +11,12 @@ namespace ePriTrackerBackend.Scraping.Tiki
     /// Tiki strategy: product details and search through the API (hybrid: HttpClient → Playwright)
     /// and promotional event pages (Playwright).
     /// </summary>
-    public class TikiScraper : ISearchablePlatformScraper, IEventScraper
+    public class TikiScraper : ISearchablePlatformScraper, IEventScraper, IBatchPriceScraper
     {
         public const string PlatformName = "Tiki";
+
+        /// <summary>Products per batch request of the listing API (one request instead of one per product).</summary>
+        public const int BatchSize = 40;
 
         // The event banner API lives on another domain (tka.tiki.vn)
         private const string EventBannerApiUrl = "https://tka.tiki.vn/widget/api/v1/banners-group?group=banner_carousel_2_8";
@@ -43,6 +47,74 @@ namespace ePriTrackerBackend.Scraping.Tiki
                 : null;
             return normalizedUrl != null;
         }
+
+        /// <summary>
+        /// Current prices of many products through the listing API (<see cref="TikiUrlParser.BuildBatchApiPath"/>), <see cref="BatchSize"/> per request,
+        /// through the same HttpClient → Playwright fetcher as single products. Products the listing does not return (e.g. discontinued
+        /// ones) are left out, so the price job fetches them one by one. One failed batch is skipped; if every batch fails, the first
+        /// error is thrown and the caller falls back to single fetches. Batch results have no description / gallery (the old ones are kept).
+        /// </summary>
+        public async Task<IReadOnlyDictionary<string, BatchPriceResult>> GetCurrentPricesAsync(IReadOnlyList<BatchPriceRequest> items, CancellationToken cancellationToken = default)
+        {
+            var urlById = new Dictionary<string, string>();
+            foreach (var item in items ?? Array.Empty<BatchPriceRequest>())
+            {
+                if (TikiUrlParser.TryGetProductId(item.ProductUrl, out var id)) urlById[id] = item.ProductUrl;
+            }
+
+            var results = new Dictionary<string, BatchPriceResult>(StringComparer.OrdinalIgnoreCase);
+            Exception firstError = null;
+            int batches = 0, failedBatches = 0;
+
+            foreach (var chunk in urlById.Keys.Chunk(BatchSize))
+            {
+                batches++;
+                JsonElement root;
+                try
+                {
+                    root = await _fetcher.FetchJsonAsync(TikiUrlParser.BuildBatchApiPath(chunk), cancellationToken: cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    firstError ??= ex;
+                    failedBatches++;
+                    continue;
+                }
+
+                foreach (var p in ReadProductArray(root))
+                {
+                    string id = p.TryGetProperty("id", out var idElement) ? idElement.ToString() : null;
+                    if (id == null || !urlById.TryGetValue(id, out var requestedUrl)) continue;
+
+                    string status = GetString(p, "inventory_status");
+                    results[requestedUrl] = new BatchPriceResult
+                    {
+                        PlatformProductId = id,
+                        Product = new ScrapedProduct
+                        {
+                            ExternalId = id,
+                            Name = GetString(p, "name"),
+                            Price = GetDecimal(p, "price"),
+                            OriginalPrice = GetDecimal(p, "original_price"),
+                            ImageUrl = GetString(p, "thumbnail_url"),
+                            Url = TikiUrlParser.NormalizeProductUrl(id),
+                            IsAvailable = ParseInventoryStatus(status),
+                            IsDiscontinued = IsDiscontinuedStatus(status)
+                        }
+                    };
+                }
+            }
+
+            if (batches > 0 && failedBatches == batches) ExceptionDispatchInfo.Capture(firstError).Throw();
+            if (failedBatches > 0)
+                _logger.LogWarning("[TikiScraper] {Failed}/{Total} price batches failed ({Message}) – those products are fetched one by one.", failedBatches, batches, firstError?.Message);
+            return results;
+        }
+
+        private static IEnumerable<JsonElement> ReadProductArray(JsonElement root)
+            => root.ValueKind == JsonValueKind.Object && root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array
+                ? data.EnumerateArray()
+                : Enumerable.Empty<JsonElement>();
 
         public async Task<ScrapedProduct> GetProductAsync(string productUrl, CancellationToken cancellationToken = default)
         {
