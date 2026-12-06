@@ -1,5 +1,6 @@
 using ePriTrackerBackend.Hubs;
 using ePriTrackerBackend.Repositories;
+using ePriTrackerBackend.Services.Auth;
 
 namespace ePriTrackerBackend.Services.Admin;
 
@@ -17,7 +18,8 @@ public interface IAdminUserService
     Task<DeactivateUserResult> DeactivateAsync(Guid id, CancellationToken ct);
 }
 
-public sealed class AdminUserService(IAdminUserRepository users, NotificationConnectionRegistry connections) : IAdminUserService
+public sealed class AdminUserService(IAdminUserRepository users, NotificationConnectionRegistry connections,
+    IUserSessionStateCache sessionStates = null) : IAdminUserService
 {
     private const int PageSize = 20;
 
@@ -36,6 +38,7 @@ public sealed class AdminUserService(IAdminUserRepository users, NotificationCon
         var changed = await users.DeactivateNonAdminAsync(id, ct);
         if (changed == 0)
             return await users.ExistsAsync(id, ct) ? DeactivateUserResult.ProtectedAdmin : DeactivateUserResult.NotFound;
+        sessionStates?.Invalidate(id);   // the deactivated account's tokens stop working on the very next request
         connections.AbortUser(id);
         return DeactivateUserResult.Success;
     }

@@ -55,6 +55,12 @@ namespace ePriTrackerBackend.Tests.Services
                 => Task.FromResult(new List<YouTubeVideoDto>());
         }
 
+        private sealed class StubPriceHistory : ePriTrackerBackend.Services.IPriceHistoryService
+        {
+            public Task<PriceHistoryDTO> GetAsync(Guid productId, int days, CancellationToken cancellationToken = default)
+                => Task.FromResult(new PriceHistoryDTO { ProductId = productId, Points = new List<PricePointDTO>() });
+        }
+
         private sealed class CountingFinder : ISuggestionFinder
         {
             public int Calls { get; private set; }
@@ -184,6 +190,37 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.IsType<NotFoundObjectResult>(await controller.GetAllBetterProducts(_product.ProductId));
             Assert.IsType<NotFoundObjectResult>(await controller.RefreshSuggestions(_product.ProductId));
             Assert.Equal(0, _finder.Calls); // cannot be abused to make the server scrape Tiki
+        }
+
+        [Theory]
+        [InlineData("owner@test.vn", "User", true)]
+        [InlineData("stranger@test.vn", "User", false)]   // does not track it → 404, like the other product endpoints
+        [InlineData("stranger@test.vn", "Admin", true)]
+        public async Task PriceHistory_OnlyForTrackersAndAdmins(string email, string role, bool allowed)
+        {
+            // The real history query cannot run on the test SQLite (DateTimeOffset comparison) → stub service; this test is about access
+            var controller = new PriceHistoryController(new StubPriceHistory(), _tracking)
+            {
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext
+                    {
+                        User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, email), new Claim(ClaimTypes.Role, role) }, "Test"))
+                    }
+                }
+            };
+
+            var result = await controller.Get(_product.ProductId);
+
+            if (allowed) Assert.IsType<OkObjectResult>(result);
+            else Assert.IsType<NotFoundObjectResult>(result);
+        }
+
+        [Fact]
+        public void PriceHistory_RequiresSignIn()
+        {
+            var attribute = Assert.Single(typeof(PriceHistoryController).GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true));
+            Assert.Equal("User, Admin", ((Microsoft.AspNetCore.Authorization.AuthorizeAttribute)attribute).Roles);
         }
 
         [Fact]

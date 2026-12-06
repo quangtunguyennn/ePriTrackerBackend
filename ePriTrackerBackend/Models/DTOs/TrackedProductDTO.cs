@@ -37,6 +37,23 @@ namespace ePriTrackerBackend.Models.DTOs
         /// <summary>The user's desired price (not used yet).</summary>
         public decimal? TargetPrice { get; set; }
 
+        /// <summary>Most images a list card uses (it shows up to 5 thumbnails, the 5th with "+N").</summary>
+        public const int ListImageLimit = 6;
+
+        /// <summary>
+        /// Lean version for list pages (/api/product/all, /api/product/all/paged): same JSON fields, but <see cref="Description"/> is null,
+        /// <see cref="Highlights"/> is empty and <see cref="ImageUrls"/> keeps the first <see cref="ListImageLimit"/> images.
+        /// The detail page (/product?id=) still returns everything through <see cref="From"/>.
+        /// </summary>
+        public static TrackedProductDTO ForList(Product product, Item item)
+        {
+            var dto = From(product, item);
+            dto.Description = null;
+            dto.Highlights = new List<string>();
+            dto.ImageUrls = dto.ImageUrls.Take(ListImageLimit).ToList();
+            return dto;
+        }
+
         /// <param name="item">Null when an Admin views a product they do not track.</param>
         public static TrackedProductDTO From(Product product, Item item) => new TrackedProductDTO
         {

@@ -84,3 +84,13 @@ Các giá trị cũ vẫn còn trong lịch sử Git, nên **phải thu hồi v�
 3. **JWT key**: mỗi máy tự sinh (xem trên). Mọi token cũ tự hết hiệu lực.
 
 Không cần viết lại lịch sử Git: key cũ đã thu hồi thì không còn dùng được.
+
+### CORS khi chạy frontend ở cổng khác
+
+Backend chỉ nhận request từ trình duyệt của các địa chỉ trong `Cors:AllowedOrigins` (máy dev: `http://localhost:5173` trong `appsettings.Development.json`). Nếu Vite chạy ở cổng khác (vd 5174 vì 5173 đang bận), thêm địa chỉ đó cho máy mình mà không sửa file chung:
+
+```powershell
+dotnet user-secrets set "Cors:AllowedOrigins:2" "http://localhost:5174" --project .\ePriTrackerBackend
+```
+
+Trên server dùng biến môi trường `Cors__AllowedOrigins__0=https://your-domain.com` – xem `DEPLOY.md`.

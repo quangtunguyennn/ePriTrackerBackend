@@ -5,6 +5,7 @@ using ePriTrackerBackend.Scraping.Gearvn;
 using ePriTrackerBackend.Scraping.Hacom;
 using ePriTrackerBackend.Scraping.Tiki;
 using ePriTrackerBackend.Services;
+using System.Net;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
@@ -203,6 +204,9 @@ namespace ePriTrackerBackend.Scraping
             });
 
             return services.AddHttpClient(httpClientName, configure)
+                // Ask for compressed responses (sends Accept-Encoding, decompresses transparently): product pages of several hundred KB
+                // of HTML usually shrink to 15–25%, so fetches are faster and time out less. Rate limits count requests, not bytes.
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All })
                 .AddHttpMessageHandler(sp => new RateLimitingHandler(sp.GetRequiredKeyedService<MinIntervalGate>(platform)));
         }
     }

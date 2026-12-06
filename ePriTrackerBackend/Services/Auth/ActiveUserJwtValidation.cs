@@ -18,11 +18,17 @@ public static class ActiveUserJwtValidation
             return;
         }
 
-        var db = context.HttpContext.RequestServices.GetRequiredService<ePriTrackerContext>();
-        var user = await db.User.AsNoTracking()
+        var services = context.HttpContext.RequestServices;
+        Task<UserSessionState> Load(CancellationToken ct) => services.GetRequiredService<ePriTrackerContext>().User.AsNoTracking()
             .Where(u => u.UserId == userId)
-            .Select(u => new { u.IsActive, u.CredentialVersion })
-            .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+            .Select(u => new UserSessionState(u.IsActive, u.CredentialVersion))
+            .FirstOrDefaultAsync(ct);
+
+        // Cached for a few seconds (deactivation and password changes invalidate it at once); without the cache service, read the DB
+        var cache = services.GetService<IUserSessionStateCache>();
+        var user = cache != null
+            ? await cache.GetAsync(userId, Load, context.HttpContext.RequestAborted)
+            : await Load(context.HttpContext.RequestAborted);
         if (user?.IsActive != true)
         {
             context.Fail("Account is unavailable.");

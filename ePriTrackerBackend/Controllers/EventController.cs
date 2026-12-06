@@ -36,7 +36,7 @@ namespace ePriTrackerBackend.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = ClientErrors.MessageFor(ex, HttpContext) });
             }
         }
 
@@ -64,7 +64,7 @@ namespace ePriTrackerBackend.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = ClientErrors.MessageFor(ex, HttpContext) });
             }
         }
 
@@ -164,7 +164,7 @@ namespace ePriTrackerBackend.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = ClientErrors.MessageFor(ex, HttpContext) });
             }
         }
 
@@ -227,7 +227,7 @@ namespace ePriTrackerBackend.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = ClientErrors.MessageFor(ex, HttpContext) });
             }
         }
 
@@ -249,7 +249,7 @@ namespace ePriTrackerBackend.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = ClientErrors.MessageFor(ex, HttpContext) });
             }
         }
 
@@ -266,7 +266,7 @@ namespace ePriTrackerBackend.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = ClientErrors.MessageFor(ex, HttpContext) });
             }
         }
 

@@ -59,6 +59,7 @@ namespace ePriTrackerBackend.Services.Auth
         private readonly IPasswordService _passwords;
         private readonly IPasswordChangeEmailSender _email;
         private readonly NotificationConnectionRegistry _connections;
+        private readonly IUserSessionStateCache _sessionStates;
         private readonly byte[] _key;
 
         public PasswordChangeService(
@@ -66,8 +67,10 @@ namespace ePriTrackerBackend.Services.Auth
             IPasswordService passwords,
             IPasswordChangeEmailSender email,
             NotificationConnectionRegistry connections,
-            IConfiguration config)
+            IConfiguration config,
+            IUserSessionStateCache sessionStates = null)
         {
+            _sessionStates = sessionStates;
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _passwords = passwords ?? throw new ArgumentNullException(nameof(passwords));
             _email = email ?? throw new ArgumentNullException(nameof(email));
@@ -304,6 +307,7 @@ namespace ePriTrackerBackend.Services.Auth
                 await transaction.CommitAsync(cancellationToken);
             }
 
+            _sessionStates?.Invalidate(userId);   // tokens with the old credential version stop working on the very next request
             _connections.AbortUserSessionsBeforeVersion(userId, newCredentialVersion);
             return new(PasswordChangeStatus.PasswordChanged);
         }

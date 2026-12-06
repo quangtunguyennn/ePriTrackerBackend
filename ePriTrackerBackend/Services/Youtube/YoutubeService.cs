@@ -25,6 +25,9 @@ namespace ePriTrackerBackend.Services.YouTube
             _logger = logger;
         }
 
+        /// <summary>An API key is configured (otherwise every call returns an empty list).</summary>
+        public bool IsConfigured => !string.IsNullOrWhiteSpace(_apiKey);
+
         public async Task<List<YouTubeVideoDto>> GetReviewVideosAsync(string productName, int maxResults = 3)
         {
             if (string.IsNullOrWhiteSpace(productName))

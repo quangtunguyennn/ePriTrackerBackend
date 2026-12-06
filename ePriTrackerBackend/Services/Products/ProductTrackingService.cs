@@ -215,7 +215,7 @@ namespace ePriTrackerBackend.Services.Products
             var user = await _users.FindByEmailAsync(userEmail);
             if (user == null) return new List<TrackedProductDTO>();
 
-            var items = (await _trackedItems.GetByUserWithProductsAsync(user.UserId))
+            var items = (await _trackedItems.GetByUserForListAsync(user.UserId))
                 .Where(i => i.Product != null);
 
             if (!string.IsNullOrWhiteSpace(search))
@@ -228,7 +228,7 @@ namespace ePriTrackerBackend.Services.Products
             }
 
             return items
-                .Select(i => TrackedProductDTO.From(i.Product, i))
+                .Select(i => TrackedProductDTO.ForList(i.Product, i))
                 .ToList();
         }
 
@@ -239,7 +239,7 @@ namespace ePriTrackerBackend.Services.Products
             var user = await _users.FindByEmailAsync(userEmail);
             var trackedItems = user == null
                 ? new List<Item>()
-                : (await _trackedItems.GetByUserWithProductsAsync(user.UserId))
+                : (await _trackedItems.GetByUserForListAsync(user.UserId))
                     .Where(i => i.Product != null)
                     .ToList();
             bool hasTrackedProducts = trackedItems.Count > 0;
@@ -313,7 +313,7 @@ namespace ePriTrackerBackend.Services.Products
             var pageItems = offset > int.MaxValue
                 ? new List<TrackedProductDTO>()
                 : matchingItems.Skip((int)offset).Take(pageSize)
-                    .Select(i => TrackedProductDTO.From(i.Product, i))
+                    .Select(i => TrackedProductDTO.ForList(i.Product, i))
                     .ToList();
 
             return new PagedTrackedProductsResponse(pageItems, page, pageSize, total, hasTrackedProducts);

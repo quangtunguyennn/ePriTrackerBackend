@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Scraping.Abstractions;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 
 namespace ePriTrackerBackend.Services.Suggestions
@@ -34,14 +35,26 @@ namespace ePriTrackerBackend.Services.Suggestions
         private readonly ISuggestionMatcher _matcher;
         private readonly ILogger<SuggestionFinder> _logger;
         private readonly IScraperMetrics _metrics;
+        private readonly IMemoryCache _searchCache;
 
-        public SuggestionFinder(IPlatformScraperResolver scrapers, ISuggestionMatcher matcher, ILogger<SuggestionFinder> logger, IScraperMetrics metrics = null)
+        /// <summary>
+        /// Successful search results are kept per (platform, keyword) for this long: products with the same keyword and
+        /// users opening them shortly after each other share one search instead of each calling every platform again.
+        /// Failures are not cached, so a blocked or slow platform is retried next time.
+        /// </summary>
+        public static readonly TimeSpan SearchResultLifetime = TimeSpan.FromMinutes(20);
+
+        public SuggestionFinder(IPlatformScraperResolver scrapers, ISuggestionMatcher matcher, ILogger<SuggestionFinder> logger, IScraperMetrics metrics = null, IMemoryCache searchCache = null)
         {
             _scrapers = scrapers ?? throw new ArgumentNullException(nameof(scrapers));
             _matcher = matcher ?? throw new ArgumentNullException(nameof(matcher));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _metrics = metrics ?? NullScraperMetrics.Instance;
+            _searchCache = searchCache;
         }
+
+        public static string SearchCacheKey(string platform, string keyword)
+            => $"PlatformSearch:{platform}:{(keyword ?? "").Trim().ToLowerInvariant()}";
 
         public async Task<List<SuggestionProduct>> FindAsync(Product product, FetchOptions options = null, CancellationToken cancellationToken = default)
         {
@@ -127,6 +140,20 @@ namespace ePriTrackerBackend.Services.Suggestions
 
         // One platform: time limit and duration logging. Synchronous throws also become a faulted Task, so other platforms are not affected.
         private async Task<IReadOnlyList<ScrapedProduct>> SearchOnePlatformAsync(ISearchablePlatformScraper platform, string keyword, FetchOptions options, CancellationToken cancellationToken)
+        {
+            string cacheKey = SearchCacheKey(platform.Platform, keyword);
+            if (_searchCache != null && _searchCache.TryGetValue(cacheKey, out IReadOnlyList<ScrapedProduct> cached))
+            {
+                _logger.LogInformation("{Platform} search for '{Keyword}' served from cache ({Count} candidates)", platform.Platform, keyword, cached.Count);
+                return cached;
+            }
+
+            var result = await SearchOnePlatformLiveAsync(platform, keyword, options, cancellationToken);
+            _searchCache?.Set(cacheKey, result, SearchResultLifetime);
+            return result;
+        }
+
+        private async Task<IReadOnlyList<ScrapedProduct>> SearchOnePlatformLiveAsync(ISearchablePlatformScraper platform, string keyword, FetchOptions options, CancellationToken cancellationToken)
         {
             var sw = Stopwatch.StartNew();
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

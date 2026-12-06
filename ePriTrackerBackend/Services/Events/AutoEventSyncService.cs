@@ -185,6 +185,7 @@ namespace ePriTrackerBackend.Services.Events
             if (removed.Count > 0) _events.RemoveRange(removed);
 
             await _unitOfWork.SaveChangesAsync();
+            EventService.InvalidatePublishedEvents(_cache);
 
             foreach (var evt in removed) _cache.Remove(EventService.LiveProductsCacheKey(evt.EventId));
             foreach (var (eventId, products, endsAt) in toCache)
