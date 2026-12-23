@@ -41,21 +41,28 @@ namespace ePriTrackerBackend.Repositories
         Task<int> RecountTrackersAsync(Guid productId);
 
         /// <summary>
-        /// First tracker: schedule crawling (now, tier 3, daily) – only if the product is not scheduled yet (new: NextCrawlAt null,
-        /// nobody tracked it: tier 4). Conditional UPDATE, so it happens once even when several users add the product together.
+        /// Sets MaxTargetPrice to the highest target of the current tracking rows (null when nobody set one) – after a tracker is
+        /// added AND removed, so it also goes DOWN when the user with the highest target leaves. Conditional UPDATE (retried when
+        /// another request changed it at the same moment).
         /// </summary>
-        Task ActivateCrawlingAsync(Guid productId, DateTimeOffset now);
-
-        /// <summary>Raises MaxTargetPrice to <paramref name="targetPrice"/> when it is higher (or unset) – one conditional UPDATE.</summary>
-        Task RaiseMaxTargetPriceAsync(Guid productId, decimal targetPrice);
+        Task RefreshMaxTargetPriceAsync(Guid productId);
 
         /// <summary>
-        /// Nobody tracks the product any more: crawl monthly (tier 4) and clear MaxTargetPrice – only if no tracking row exists
-        /// when the statement runs (someone may have just added it). True when the product was switched to tier 4.
+        /// Nobody tracks the product any more: tier 4, no next crawl, MaxTargetPrice cleared – only if no tracking row exists when
+        /// the statement runs (someone may have just added it). True when crawling was stopped.
         /// </summary>
-        Task<bool> DeactivateIfUntrackedAsync(Guid productId, DateTimeOffset now);
+        Task<bool> StopCrawlingIfUntrackedAsync(Guid productId);
 
-        /// <summary>A tracker with the highest target left: crawl again now so the remaining targets are re-evaluated.</summary>
-        Task CrawlNowIfMaxTargetAsync(Guid productId, decimal removedTargetPrice, DateTimeOffset now);
+        /// <summary>Stores the tier, the interval and the next crawl time in one statement.</summary>
+        Task SetScheduleAsync(Guid productId, int tier, int intervalMinutes, DateTimeOffset? nextCrawlAt);
+
+        /// <summary>Products with one of these (normalized) links that the price job crawls: tracked, not removed, scheduled.</summary>
+        Task<List<SaleCheckCandidate>> GetScheduledByLinksAsync(IReadOnlyCollection<string> productLinks, CancellationToken cancellationToken = default);
+
+        /// <summary>Makes these products due at <paramref name="when"/> (the price job picks them in its next run).</summary>
+        Task<int> MarkDueAsync(IReadOnlyCollection<Guid> productIds, DateTimeOffset when, CancellationToken cancellationToken = default);
     }
+
+    /// <summary>What the sale check needs to know about a tracked product (see <see cref="IProductRepository.GetScheduledByLinksAsync"/>).</summary>
+    public sealed record SaleCheckCandidate(Guid ProductId, string ProductLink, decimal? LatestPrice, DateTimeOffset? NextCrawlAt, DateTimeOffset? LastCheckedAt);
 }

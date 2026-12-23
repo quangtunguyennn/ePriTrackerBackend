@@ -79,33 +79,34 @@ namespace ePriTrackerBackend.Models.Entities
         // =======================================================
 
         /// <summary>
-        /// Highest target price among all users tracking this product.
-        /// Used to compute the price gap that decides the crawl tier.
+        /// Highest target price among all users tracking this product (null when nobody set one) – the first target the price
+        /// reaches when it falls. Recomputed from the Item table whenever a tracker is added or removed.
+        /// Used to compute the price gap that decides the crawl tier (see CrawlSchedule).
         /// </summary>
         public decimal? MaxTargetPrice { get; set; }
 
         /// <summary>
         /// Number of users currently tracking the product.
-        /// If 0 -> moved down to Tier 4 (dormant).
+        /// If 0 -> Tier 4: not crawled until someone tracks it again.
         /// </summary>
         public int ActiveTrackersCount { get; set; } = 0;
 
         /// <summary>
-        /// When the system will pick this product for its next crawl.
+        /// When the system will pick this product for its next crawl (null: not crawled – nobody tracks it, or removed from the platform).
         /// (Note: needs a composite index on this field and ActiveTrackersCount.)
         /// </summary>
         public DateTimeOffset? NextCrawlAt { get; set; }
 
         /// <summary>
-        /// Current priority tier of the product.
-        /// 0: target reached, 1: very close, 2: close, 3: far, 4: dormant
+        /// Current priority tier of the product (see CrawlSchedule).
+        /// 0: target reached, 1: within 5% of a target, 2: within 15% / no target, 3: far, 4: nobody tracks it
         /// </summary>
         public int CurrentTier { get; set; } = 3;
 
         /// <summary>
-        /// Current crawl interval in minutes (e.g. 30, 60, 240, 1440, 43200).
+        /// Current crawl interval in minutes (30, 60, 120, 240, 720, 1440; 0 for tier 4).
         /// Helps the Admin with statistics and debugging without deriving it from NextCrawlAt.
         /// </summary>
-        public int CrawlIntervalMinutes { get; set; } = 1440;
+        public int CrawlIntervalMinutes { get; set; } = 720;
     }
 }

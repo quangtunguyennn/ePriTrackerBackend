@@ -4,6 +4,7 @@ using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Models.Mappings;
 using ePriTrackerBackend.Repositories;
 using ePriTrackerBackend.Scraping.Abstractions;
+using ePriTrackerBackend.Services.PriceCronJob;
 using ePriTrackerBackend.Services.Suggestions;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -91,6 +92,7 @@ namespace ePriTrackerBackend.Services.Events
         private readonly IUnitOfWork _unitOfWork;
         private readonly IMemoryCache _cache;
         private readonly ILogger<EventService> _logger;
+        private readonly ISaleCrawlTrigger _saleTrigger;
 
         public EventService(
             IEventRepository events,
@@ -98,8 +100,10 @@ namespace ePriTrackerBackend.Services.Events
             IAutoEventLazySync autoEvents,
             IUnitOfWork unitOfWork,
             IMemoryCache cache,
-            ILogger<EventService> logger)
+            ILogger<EventService> logger,
+            ISaleCrawlTrigger saleTrigger = null)
         {
+            _saleTrigger = saleTrigger;
             _events = events ?? throw new ArgumentNullException(nameof(events));
             _eventScraper = eventScraper ?? throw new ArgumentNullException(nameof(eventScraper));
             _autoEvents = autoEvents ?? throw new ArgumentNullException(nameof(autoEvents));
@@ -334,13 +338,29 @@ namespace ePriTrackerBackend.Services.Events
                 try
                 {
                     // The job also retries events that were empty (products appear once the sale opens) – waits until done, no limit like for users
-                    await StartOrJoinScrape(evt.EventId, evt.EventLink);
+                    var products = await StartOrJoinScrape(evt.EventId, evt.EventLink);
+                    await CheckTrackedProductsOnSaleAsync(evt.EventId, evt.EndsAt, products);
                 }
                 catch (Exception ex)
                 {
                     // One failing event must not break the whole cache refresh
                     _logger.LogError(ex, "Failed to scrape event {EventId}", evt.EventId);
                 }
+            }
+        }
+
+        /// <summary>Tracked products listed in the sale below their stored price → checked by the price job's next run.</summary>
+        private async Task CheckTrackedProductsOnSaleAsync(Guid eventId, DateTimeOffset? endsAt, List<LiveEventProductDTO> products)
+        {
+            if (_saleTrigger == null || products == null || products.Count == 0) return;
+            try
+            {
+                await _saleTrigger.CheckListedProductsAsync(products.Select(p => new SaleListing(eventId, endsAt, p.ProductLink, p.LatestPrice)));
+            }
+            catch (Exception ex)
+            {
+                // The products are cached already – a failed sale check only means they wait for their normal schedule
+                _logger.LogWarning(ex, "Could not check tracked products on sale in event {EventId}", eventId);
             }
         }
 

@@ -32,6 +32,13 @@ namespace ePriTrackerBackend.Tests.Services
                 return Task.CompletedTask;
             }
 
+            public List<(Guid ProductId, decimal Price)> Rearms { get; } = new();
+            public Task RearmTargetAlertsAsync(Product product, decimal newPrice)
+            {
+                Rearms.Add((product.ProductId, newPrice));
+                return Task.CompletedTask;
+            }
+
             public int Publishes { get; private set; }
             public Task PublishPendingAsync()
             {
@@ -426,32 +433,111 @@ namespace ePriTrackerBackend.Tests.Services
             Assert.InRange(stored.NextCrawlAt!.Value, before.AddMinutes(54).AddSeconds(-1), DateTimeOffset.UtcNow.AddMinutes(66).AddSeconds(1));
         }
 
-        [Theory]
-        [InlineData(2, 120, 20, 240)]    // tier 2, price unchanged for 20 days → half as often
-        [InlineData(3, 1440, 14, 2880)]  // tier 3, exactly 14 days → stretched
-        [InlineData(3, 1440, 13, 1440)]  // changed 13 days ago → normal pace
-        [InlineData(0, 30, 60, 30)]      // target reached: never slowed down
-        [InlineData(1, 60, 60, 60)]      // close to a target: never slowed down
-        [InlineData(4, 43200, 60, 43200)] // nobody tracks it: already monthly
-        public void StablePrices_AreCrawledLessOften_OnlyFarFromTargets(int tier, int interval, int daysSinceChange, int expected)
-            => Assert.Equal(expected, PriceCrawlerWorker.AdjustForStability(tier, interval, TimeSpan.FromDays(daysSinceChange)));
+        [Fact]
+        public async Task AfterCrawl_FarFromEveryTarget_CheckedTwiceADay_InAQuietWindow()
+        {
+            var user = _db.AddUser("u@test.vn");
+            var product = _db.AddProduct(FakePlatformScraper.Normalized("1"), price: 1000);
+            _db.Track(user, product, targetPrice: 700); // 30% below the price → tier 3
+            _scraper.Products[FakePlatformScraper.Normalized("1")] = new ScrapedProduct { Price = 1000 };
+
+            await Job().ProcessPendingProductsAsync();
+
+            var stored = Reload(product);
+            Assert.Equal(3, stored.CurrentTier);
+            Assert.Equal(CrawlSchedule.FarMinutes, stored.CrawlIntervalMinutes);
+            var next = CrawlSchedule.ToVietnamTime(stored.NextCrawlAt!.Value);
+            Assert.True(InWindow(next, CrawlSchedule.NightWindow) || InWindow(next, CrawlSchedule.AfternoonWindow), $"next crawl at {next:HH:mm}");
+            // About 12 hours later, moved into a quiet window: never sooner than 6 hours, never later than 18 hours
+            Assert.InRange(next, DateTimeOffset.UtcNow.AddHours(6).AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(18).AddMinutes(1));
+        }
+
+        [Fact]
+        public async Task AfterCrawl_OutOfStock_AtMostEveryTwoHours_EvenWhenTheTargetIsReached()
+        {
+            var user = _db.AddUser("u@test.vn");
+            var product = _db.AddProduct(FakePlatformScraper.Normalized("1"), price: 1000);
+            _db.Track(user, product, targetPrice: 1200); // target reached → tier 0 (30 minutes) …
+            _scraper.Products[FakePlatformScraper.Normalized("1")] = new ScrapedProduct { Price = null }; // … but nothing to buy
+
+            await Job().ProcessPendingProductsAsync();
+
+            var stored = Reload(product);
+            Assert.False(stored.IsInStock);
+            Assert.Equal(0, stored.CurrentTier);
+            Assert.Equal(CrawlSchedule.OutOfStockMinMinutes, stored.CrawlIntervalMinutes);
+        }
+
+        private static bool InWindow(DateTimeOffset time, (int StartHour, int EndHour) window)
+            => time.Hour >= window.StartHour && time.Hour < window.EndHour;
 
         [Theory]
-        [InlineData(10, 1440)]   // due 10:00 tomorrow → 01:00–06:00 tomorrow
-        [InlineData(23, 1440)]   // due 23:00 tomorrow → the night after
-        [InlineData(3, 2880)]    // due 03:00 in two days
-        public void LongIntervals_LandInTheNightWindow(int hourNow, int interval)
+        [InlineData(2, 120, true, 20, 240)]    // tier 2, price unchanged for 20 days → half as often
+        [InlineData(3, 720, true, 14, 1440)]   // tier 3, exactly 14 days → once a day
+        [InlineData(3, 720, true, 13, 720)]    // changed 13 days ago → normal pace
+        [InlineData(0, 30, true, 60, 30)]      // target reached: never slowed down
+        [InlineData(1, 60, true, 60, 60)]      // close to a target: never slowed down
+        [InlineData(0, 30, false, 0, 120)]     // out of stock: nothing to buy → at most every 2 hours
+        [InlineData(1, 60, false, 0, 120)]
+        [InlineData(3, 720, false, 0, 720)]    // already slower than that → unchanged
+        [InlineData(3, 1000, true, 30, 1440)]  // never more than a day apart
+        [InlineData(4, 0, true, 60, 0)]        // nobody tracks it: not crawled
+        public void Interval_Adjustments(int tier, int interval, bool inStock, int daysSinceChange, int expected)
+            => Assert.Equal(expected, CrawlSchedule.AdjustInterval(tier, interval, inStock, TimeSpan.FromDays(daysSinceChange)));
+
+        [Fact]
+        public void DailyChecks_AlwaysLandInTheNextNight_WhateverTheHourOfTheLastCheck()
         {
-            var vn = TimeSpan.FromHours(7);
-            var now = new DateTimeOffset(2026, 12, 6, hourNow, 30, 0, vn);
-            var due = now.AddMinutes(interval);
+            // Checked on Dec 6 at any hour → checked again in the night of Dec 7 (01:00–06:00): no night skipped, never twice a
+            // night, never sooner than 6 hours. E.g. a product whose price became stable at an afternoon check (17:30) is checked the
+            // coming night, not left waiting until the night after (~35 hours) – the old "closest window" rule did that.
+            var startOfDay = new DateTimeOffset(2026, 12, 6, 0, 0, 0, TimeSpan.FromHours(7));
+            for (int minutes = 0; minutes < 24 * 60; minutes += 30)
+            {
+                var now = startOfDay.AddMinutes(minutes);
+                for (int i = 0; i < 50; i++)
+                {
+                    var planned = CrawlSchedule.PlanNext(now, CrawlSchedule.MaxIntervalMinutes);
+                    Assert.True(InWindow(planned, CrawlSchedule.NightWindow) && planned.Day == 7, $"{now:HH:mm} → {planned:dd HH:mm}");
+                    Assert.True(planned >= now.AddHours(6), $"{now:HH:mm} → {planned:dd HH:mm}");
+                }
+            }
+        }
+
+        [Fact]
+        public void TwiceDailyChecks_AlwaysInAQuietWindow_6To18HoursApart()
+        {
+            var startOfDay = new DateTimeOffset(2026, 12, 6, 0, 0, 0, TimeSpan.FromHours(7));
+            for (int minutes = 0; minutes < 24 * 60; minutes += 30)
+            {
+                var now = startOfDay.AddMinutes(minutes);
+                for (int i = 0; i < 50; i++)
+                {
+                    var planned = CrawlSchedule.PlanNext(now, CrawlSchedule.FarMinutes);
+                    Assert.True(InWindow(planned, CrawlSchedule.NightWindow) || InWindow(planned, CrawlSchedule.AfternoonWindow),
+                        $"{now:HH:mm} → {planned:dd HH:mm}");
+                    Assert.InRange(planned, now.AddHours(6), now.AddHours(18));
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(3, 13)]    // checked at night → due 15:30 → the afternoon window the same day
+        [InlineData(17, 1)]    // checked in the afternoon → due 05:30 → the night window
+        [InlineData(12, 1)]    // due 00:30, the afternoon window ends too soon after the check → the next window: the night
+        [InlineData(7, 13)]    // checked in the morning (just added) → due 19:30 → this afternoon, at least 6 hours later
+        [InlineData(21, 1)]    // checked in the evening (e.g. after a sale) → due 09:30 → the night before it, not the afternoon after
+        public void TwiceDailyChecks_AlternateBetweenTheNightAndAfternoonWindows(int hourNow, int expectedWindowStart)
+        {
+            var now = new DateTimeOffset(2026, 12, 6, hourNow, 30, 0, TimeSpan.FromHours(7));
+            var window = expectedWindowStart == CrawlSchedule.NightWindow.StartHour ? CrawlSchedule.NightWindow : CrawlSchedule.AfternoonWindow;
 
             for (int i = 0; i < 200; i++)
             {
-                var planned = PriceCrawlerWorker.PlanNextCrawl(now, interval);
-                Assert.InRange(planned.Hour, PriceCrawlerWorker.OffPeakStartHour, PriceCrawlerWorker.OffPeakEndHour - 1);
-                Assert.InRange(planned, due.AddHours(-12), due.AddHours(12));   // never far from when it was due
-                Assert.True(planned > now);
+                var planned = CrawlSchedule.PlanNext(now, CrawlSchedule.FarMinutes);
+                Assert.True(InWindow(planned, window), $"{planned:dd HH:mm}");
+                Assert.True(planned >= now.AddHours(6), $"{planned:dd HH:mm}");   // at least 6 hours after the last check
+                Assert.True(planned <= now.AddHours(18), $"{planned:dd HH:mm}");
             }
         }
 
@@ -459,14 +545,14 @@ namespace ePriTrackerBackend.Tests.Services
         public void ShortIntervals_KeepTheirPaceWithJitter()
         {
             var now = new DateTimeOffset(2026, 12, 6, 14, 0, 0, TimeSpan.FromHours(7));
-            var planned = PriceCrawlerWorker.PlanNextCrawl(now, 60);
+            var planned = CrawlSchedule.PlanNext(now, 60);
             Assert.InRange(planned, now.AddMinutes(54), now.AddMinutes(66));
         }
 
         [Fact]
         public void Jitter_StaysWithinTenPercent_AndActuallySpreads()
         {
-            var values = Enumerable.Range(0, 2000).Select(_ => PriceCrawlerWorker.Jittered(60)).ToList();
+            var values = Enumerable.Range(0, 2000).Select(_ => CrawlSchedule.Jittered(60)).ToList();
             Assert.All(values, v => Assert.InRange(v, 54, 66));
             Assert.True(values.Max() - values.Min() > 10);   // not all the same minute
         }
@@ -562,30 +648,50 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Fact]
-        public async Task PriceDrop_Notifies_PriceRise_DoesNot()
+        public async Task PriceDrop_Notifies_PriceRise_RearmsTheAlerts()
         {
             var dropped = Tracked("1", 1000);
             var raised = Tracked("2", 1000);
+            var unchanged = Tracked("3", 1000);
             _scraper.Products[FakePlatformScraper.Normalized("1")] = new ScrapedProduct { Price = 800 };
             _scraper.Products[FakePlatformScraper.Normalized("2")] = new ScrapedProduct { Price = 1200 };
+            _scraper.Products[FakePlatformScraper.Normalized("3")] = new ScrapedProduct { Price = 1000 };
 
             await Job().ProcessPendingProductsAsync();
 
             Assert.Equal(new[] { (dropped.ProductId, 800m) }, _notifications.Calls);
+            Assert.Equal(new[] { (raised.ProductId, 1200m) }, _notifications.Rearms); // alerted again when it comes back down
         }
 
         [Theory]
         [InlineData(1000, 1000, 1, 0, 30)]      // target reached
+        [InlineData(1000, 1100, 1, 0, 30)]      // already below the target
         [InlineData(1000, 960, 1, 1, 60)]       // 4% away
-        [InlineData(1000, 900, 1, 2, 240)]      // 10% away
-        [InlineData(1000, 500, 1, 3, 1440)]     // far from the target
-        [InlineData(1000, 500, 51, 1, 60)]      // far but tracked by many users
-        [InlineData(1000, null, 1, 2, 120)]     // nobody set a target
-        [InlineData(1000, null, 11, 2, 60)]
-        [InlineData(1000, 900, 0, 4, 43200)]    // nobody tracks it any more
+        [InlineData(1000, 950, 1, 1, 60)]       // exactly 5%
+        [InlineData(1000, 900, 1, 2, 120)]      // 10% away
+        [InlineData(1000, 850, 1, 2, 120)]      // exactly 15%
+        [InlineData(1000, 840, 1, 3, 720)]      // just over 15%
+        [InlineData(1000, 500, 1, 3, 720)]      // far from the target
+        [InlineData(1000, 500, 21, 2, 120)]     // far but tracked by many users
+        [InlineData(1000, 500, 51, 1, 60)]      // far but tracked by very many users
+        [InlineData(1000, null, 1, 2, 120)]     // nobody set a target: the shown price is their only signal
+        [InlineData(1000, null, 51, 1, 60)]
+        [InlineData(0, 900, 1, 2, 120)]         // no price yet (added while out of stock)
+        [InlineData(1000, 900, 0, 4, 0)]        // nobody tracks it any more: not crawled
         public void CalculateTier_ByGapToTarget(int price, int? target, int trackers, int expectedTier, int expectedMinutes)
         {
-            Assert.Equal((expectedTier, expectedMinutes), PriceCrawlerWorker.CalculateTier(price, target, trackers));
+            Assert.Equal((expectedTier, expectedMinutes), CrawlSchedule.CalculateTier(price, target, trackers));
+        }
+
+        [Fact]
+        public void EveryTier_IsCheckedAtLeastOnceADay()
+        {
+            // Every combination of tier, stock and stability has an interval of at most a day (the Admin page flags 2 days as "stale")
+            foreach (var tier in new[] { 0, 1, 2, 3 })
+            foreach (var minutes in new[] { 30, 60, 120, 720 })
+            foreach (var inStock in new[] { true, false })
+            foreach (var days in new[] { 0, 14, 365 })
+                Assert.InRange(CrawlSchedule.AdjustInterval(tier, minutes, inStock, TimeSpan.FromDays(days)), 1, CrawlSchedule.MaxIntervalMinutes);
         }
 
         [Fact]

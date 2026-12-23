@@ -25,6 +25,7 @@ namespace ePriTrackerBackend.Tests.Services
             public void AddProductAddFailedNotification(Guid userId, string productLink, string reason) { }
             public List<Guid> Delisted { get; } = new();
             public Task ProcessPriceDropNotificationsAsync(Product product, decimal newPrice) => Task.CompletedTask;
+            public Task RearmTargetAlertsAsync(Product product, decimal newPrice) => Task.CompletedTask;
             public Task PublishPendingAsync() => Task.CompletedTask;
             public Task ProcessDelistedNotificationsAsync(Product product)
             {

@@ -17,7 +17,9 @@ namespace ePriTrackerBackend.Services.Admin
         public static readonly TimeSpan OverdueAfter = TimeSpan.FromMinutes(15);
 
         /// <summary>
-        /// No data fetched from the platform for longer than this → "not scraped for a long time" (the lowest tier re-crawls after 24 hours).
+        /// No data fetched from the platform for longer than this → "not scraped for a long time" (every tracked product is checked at
+        /// least once a day – the slowest once a night, at most 30 hours apart, see CrawlSchedule – so 2 days leaves room for a pause
+        /// after the platform blocked us).
         /// Based on LastCheckedAt (last successful scrape), not LastUpdatedAt (last PRICE CHANGE – a price staying the same for long is normal).
         /// </summary>
         public static readonly TimeSpan StaleAfter = TimeSpan.FromDays(2);

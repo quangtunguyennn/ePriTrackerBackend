@@ -22,7 +22,8 @@ namespace ePriTrackerBackend.Services.PriceCronJob
 
     /// <summary>
     /// Tier-based price crawling: each run takes at most <see cref="BatchSize"/> due products (NextCrawlAt), updates prices with the same rules
-    /// as the old job (batch first, keep price when out of stock, description, initial price) then schedules the next crawl by the price–target gap.
+    /// as the old job (batch first, keep price when out of stock, description, initial price) then schedules the next crawl with
+    /// <see cref="CrawlSchedule"/> (tier by the gap between the price and the highest target).
     /// </summary>
     public class PriceCrawlerWorker : IPriceCrawlerWorker
     {
@@ -212,6 +213,11 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                     result = ApplyResult.PriceDropped;
                     await _notifications.ProcessPriceDropNotificationsAsync(product, product.LatestPrice.Value);
                 }
+                else if (product.LatestPrice > oldPrice)
+                {
+                    // Went back above some targets: those users are alerted again when it comes back down
+                    await _notifications.RearmTargetAlertsAsync(product, product.LatestPrice.Value);
+                }
             }
 
             // Tiki "discontinued": the page still exists (already marked out of stock above) but counts as one "gone from the platform" check
@@ -219,7 +225,7 @@ namespace ePriTrackerBackend.Services.PriceCronJob
                 return await RegisterNotFoundAsync(product, now) ? ApplyResult.Delisted : ApplyResult.NotFound;
 
             ResetNotFound(product);
-            ScheduleNextCrawl(product, now);
+            CrawlSchedule.ApplyAfterCheck(product, now);
             return result;
         }
 
@@ -287,80 +293,6 @@ namespace ePriTrackerBackend.Services.PriceCronJob
             product.NotFoundCount = 0;
             product.FirstNotFoundAt = null;
         }
-
-        /// <summary>
-        /// Picks the tier from the gap between the current price and the highest target price (of all trackers) and returns the crawl interval.
-        /// 0: target reached (30 minutes) · 1: within 5% or > 50 trackers (1 hour) · 2: within 15% or > 20 trackers, or no target set (1–2 hours)
-        /// · 3: far from the target (24 hours) · 4: nobody tracks it any more (30 days).
-        /// </summary>
-        public static (int Tier, int IntervalMinutes) CalculateTier(decimal latestPrice, decimal? maxTargetPrice, int activeTrackers)
-        {
-            if (activeTrackers <= 0) return (4, 43200);
-
-            if (!maxTargetPrice.HasValue || maxTargetPrice <= 0 || latestPrice <= 0)
-                return (2, activeTrackers > 10 ? 60 : 120);
-
-            decimal priceGap = (latestPrice - maxTargetPrice.Value) / latestPrice;
-
-            if (priceGap <= 0) return (0, 30);
-            if (priceGap <= 0.05m || activeTrackers > 50) return (1, 60);
-            if (priceGap <= 0.15m || activeTrackers > 20) return (2, 240);
-            return (3, 1440);
-        }
-
-        /// <summary>
-        /// Spread of the next crawl time: ±10% of the interval. Products added or crawled together would otherwise stay due in the
-        /// same minute forever and hit a platform in bursts; a small random offset spreads them out over time.
-        /// </summary>
-        public const double ScheduleJitter = 0.10;
-
-        /// <summary>A price unchanged for this long counts as "stable" (see <see cref="AdjustForStability"/>).</summary>
-        public static readonly TimeSpan StablePriceAfter = TimeSpan.FromDays(14);
-
-        /// <summary>Crawls at least this far apart are moved into the night window (see <see cref="PlanNextCrawl"/>).</summary>
-        public const int OffPeakMinInterval = 1440;
-        public const int OffPeakStartHour = 1, OffPeakEndHour = 6;   // 01:00–06:00 Vietnam time
-
-        private static void ScheduleNextCrawl(Product product, DateTimeOffset now)
-        {
-            var (tier, interval) = CalculateTier(product.LatestPrice ?? 0, product.MaxTargetPrice, product.ActiveTrackersCount);
-            DateTimeOffset lastPriceChange = product.LastUpdatedAt
-                ?? (product.AddedAt is { } added ? new DateTimeOffset(DateTime.SpecifyKind(added, DateTimeKind.Unspecified), now.Offset) : now);
-            interval = AdjustForStability(tier, interval, now - lastPriceChange);
-
-            product.CurrentTier = tier;
-            product.CrawlIntervalMinutes = interval;   // the interval actually used (shown on the Admin page)
-            product.NextCrawlAt = PlanNextCrawl(now, interval);
-        }
-
-        /// <summary>
-        /// Products whose price has not moved for <see cref="StablePriceAfter"/> are crawled half as often – but only in tiers 2–3
-        /// (not close to anyone's target). Tiers 0–1 keep their pace so a drop to a target price is never noticed late; tier 4 (nobody
-        /// tracks it) is already crawled once a month. The price that changes again brings the product back to its normal pace.
-        /// </summary>
-        public static int AdjustForStability(int tier, int intervalMinutes, TimeSpan sinceLastPriceChange)
-            => tier is 2 or 3 && sinceLastPriceChange >= StablePriceAfter ? intervalMinutes * 2 : intervalMinutes;
-
-        /// <summary>
-        /// Next crawl time: interval ± <see cref="ScheduleJitter"/>. Long intervals (≥ <see cref="OffPeakMinInterval"/> minutes, low-priority
-        /// products) are instead placed at a random time between 01:00 and 06:00 Vietnam time on the day they are due – the platforms'
-        /// quietest hours – so they never add to daytime load. <paramref name="now"/> must be in Vietnam time.
-        /// </summary>
-        public static DateTimeOffset PlanNextCrawl(DateTimeOffset now, int intervalMinutes)
-        {
-            if (intervalMinutes < OffPeakMinInterval)
-                return now.AddMinutes(Jittered(intervalMinutes));
-
-            var due = now.AddMinutes(intervalMinutes);
-            var windowStart = new DateTimeOffset(due.Year, due.Month, due.Day, OffPeakStartHour, 0, 0, due.Offset);
-            var planned = windowStart.AddMinutes(Random.Shared.NextDouble() * (OffPeakEndHour - OffPeakStartHour) * 60);
-            // The window of the due day already passed by more than a few hours (due late in the evening) → next night instead
-            return planned < due.AddHours(-12) ? planned.AddDays(1) : planned;
-        }
-
-        /// <summary><paramref name="minutes"/> ± <see cref="ScheduleJitter"/> (uniform).</summary>
-        public static double Jittered(double minutes)
-            => minutes * (1 + (Random.Shared.NextDouble() * 2 - 1) * ScheduleJitter);
 
         /// <summary>
         /// Groups products by platforms that have <see cref="IBatchPriceScraper"/> and fetches batch prices. A platform failing entirely → skipped (single scrapes as fallback).

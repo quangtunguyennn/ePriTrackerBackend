@@ -1,6 +1,7 @@
 using ePriTrackerBackend.Models.DTOs;
 using ePriTrackerBackend.Repositories;
 using ePriTrackerBackend.Scraping.Abstractions;
+using ePriTrackerBackend.Services.PriceCronJob;
 using ePriTrackerBackend.Services.Products;
 using ePriTrackerBackend.Tests.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -409,7 +410,7 @@ namespace ePriTrackerBackend.Tests.Services
         }
 
         [Fact]
-        public async Task AddProduct_SeveralUsers_SchedulesCrawlOnce_AndKeepsHighestTarget()
+        public async Task AddProduct_SeveralUsers_KeepsHighestTarget_AndSchedulesByTier_WithoutCrawlingAgainRightAway()
         {
             foreach (var email in new[] { "a@test.vn", "b@test.vn", "c@test.vn" }) _db.AddUser(email);
 
@@ -420,13 +421,106 @@ namespace ePriTrackerBackend.Tests.Services
             var product = _db.Fresh().Product.Single();
             Assert.Equal(3, product.ActiveTrackersCount);
             Assert.Equal(300m, product.MaxTargetPrice);
-            Assert.Equal(3, product.CurrentTier);
-            Assert.Equal(1440, product.CrawlIntervalMinutes);
-            Assert.NotNull(product.NextCrawlAt);
+            Assert.Equal(3, product.CurrentTier);                      // every target is far below 20,000,000
+            Assert.Equal(CrawlSchedule.FarMinutes, product.CrawlIntervalMinutes);
+            // Just scraped while being added → the next check follows the tier, not "now" (no second request for nothing)
+            Assert.True(product.NextCrawlAt >= DateTimeOffset.UtcNow.AddHours(6).AddMinutes(-1), $"{product.NextCrawlAt}");
+            Assert.Single(_scraper.RequestedUrls);
         }
 
         [Fact]
-        public async Task Untrack_UsesRealCount_LastTrackerSwitchesToTier4()
+        public async Task AddProduct_NewProductWithoutTarget_CheckedWithinTwoHours()
+        {
+            _db.AddUser("u@test.vn");
+            var before = DateTimeOffset.UtcNow;
+
+            await _service.AddProductAsync("https://fake.vn/x-p123.html", "u@test.vn");
+
+            var product = _db.Fresh().Product.Single();
+            Assert.Equal(2, product.CurrentTier);
+            Assert.Equal(CrawlSchedule.CloseMinutes, product.CrawlIntervalMinutes);
+            Assert.InRange(product.NextCrawlAt!.Value, before.AddMinutes(108).AddSeconds(-1), DateTimeOffset.UtcNow.AddMinutes(132).AddSeconds(1));
+        }
+
+        [Fact]
+        public async Task AddProduct_TargetCloseToThePrice_BringsTheNextCheckForward()
+        {
+            // A product checked twice a day (far target) – a new user sets a target 2% below the price
+            var a = _db.AddUser("a@test.vn");
+            _db.AddUser("b@test.vn");
+            var product = _db.AddProduct(FakePlatformScraper.Normalized("1"), price: 1000);
+            _db.Track(a, product, targetPrice: 500);
+            SetSchedule(product.ProductId, tier: 3, minutes: CrawlSchedule.FarMinutes,
+                lastChecked: DateTimeOffset.UtcNow.AddMinutes(-10), next: DateTimeOffset.UtcNow.AddHours(11));
+
+            await _service.AddProductAsync("https://fake.vn/x-p1.html", "b@test.vn", targetPrice: 980);
+
+            var stored = _db.Fresh().Product.Single();
+            Assert.Equal(980m, stored.MaxTargetPrice);
+            Assert.Equal(1, stored.CurrentTier);
+            Assert.Equal(CrawlSchedule.VeryCloseMinutes, stored.CrawlIntervalMinutes);
+            // last check + 1 hour (± 10%) instead of 11 hours from now
+            Assert.InRange(stored.NextCrawlAt!.Value, DateTimeOffset.UtcNow.AddMinutes(43), DateTimeOffset.UtcNow.AddMinutes(57));
+            Assert.Empty(_scraper.RequestedUrls); // existing product → no scraping while adding
+        }
+
+        [Fact]
+        public async Task AddProduct_FarTarget_NeverDelaysAPlannedCheck()
+        {
+            var a = _db.AddUser("a@test.vn");
+            _db.AddUser("b@test.vn");
+            var product = _db.AddProduct(FakePlatformScraper.Normalized("1"), price: 1000);
+            _db.Track(a, product); // no target → tier 2, every 2 hours
+            var planned = DateTimeOffset.UtcNow.AddMinutes(30);
+            SetSchedule(product.ProductId, tier: 2, minutes: CrawlSchedule.CloseMinutes, lastChecked: DateTimeOffset.UtcNow.AddMinutes(-90), next: planned);
+
+            await _service.AddProductAsync("https://fake.vn/x-p1.html", "b@test.vn", targetPrice: 500);
+
+            var stored = _db.Fresh().Product.Single();
+            Assert.Equal(500m, stored.MaxTargetPrice);
+            Assert.InRange(stored.NextCrawlAt!.Value, planned.AddSeconds(-1), planned.AddSeconds(1)); // still in 30 minutes
+        }
+
+        [Fact]
+        public async Task AddProduct_SameTier_KeepsThePlannedCheck()
+        {
+            // Popular products are added all the time: a tracker that changes nothing must not reshuffle the planned check
+            var a = _db.AddUser("a@test.vn");
+            _db.AddUser("b@test.vn");
+            var product = _db.AddProduct(FakePlatformScraper.Normalized("1"), price: 1000);
+            _db.Track(a, product, targetPrice: 500);
+            var planned = DateTimeOffset.UtcNow.AddHours(9);
+            SetSchedule(product.ProductId, tier: 3, minutes: CrawlSchedule.FarMinutes, lastChecked: DateTimeOffset.UtcNow.AddHours(-3), next: planned);
+
+            await _service.AddProductAsync("https://fake.vn/x-p1.html", "b@test.vn", targetPrice: 600);
+
+            var stored = _db.Fresh().Product.Single();
+            Assert.Equal(600m, stored.MaxTargetPrice);
+            Assert.Equal(3, stored.CurrentTier);
+            Assert.InRange(stored.NextCrawlAt!.Value, planned.AddSeconds(-1), planned.AddSeconds(1));
+        }
+
+        [Fact]
+        public async Task AddProduct_UntrackedForDays_CheckedInTheNextRun()
+        {
+            var a = _db.AddUser("a@test.vn");
+            _db.AddUser("b@test.vn");
+            var product = _db.AddProduct(FakePlatformScraper.Normalized("1"), price: 1000);
+            _db.Track(a, product);
+            await _service.UntrackProductAsync(product.ProductId, "a@test.vn"); // nobody tracks it → not crawled
+            Assert.Null(_db.Fresh().Product.Single().NextCrawlAt);
+            SetSchedule(product.ProductId, tier: 4, minutes: 0, lastChecked: DateTimeOffset.UtcNow.AddDays(-3), next: null);
+
+            await _service.AddProductAsync("https://fake.vn/x-p1.html", "b@test.vn");
+
+            var stored = _db.Fresh().Product.Single();
+            Assert.Equal(1, stored.ActiveTrackersCount);
+            Assert.NotEqual(4, stored.CurrentTier);
+            Assert.True(stored.NextCrawlAt <= DateTimeOffset.UtcNow, $"{stored.NextCrawlAt}"); // its price is 3 days old
+        }
+
+        [Fact]
+        public async Task Untrack_UsesRealCount_LastTrackerStopsCrawling()
         {
             var a = _db.AddUser("a@test.vn");
             var b = _db.AddUser("b@test.vn");
@@ -440,39 +534,89 @@ namespace ePriTrackerBackend.Tests.Services
             var afterFirst = _db.Fresh().Product.Single();
             Assert.Equal(1, afterFirst.ActiveTrackersCount); // old code: 1 - 1 = 0 → crawling stopped for user b
             Assert.NotEqual(4, afterFirst.CurrentTier);
+            Assert.NotNull(afterFirst.NextCrawlAt);
 
             await _service.UntrackProductAsync(product.ProductId, "b@test.vn");
 
             var afterLast = _db.Fresh().Product.Single();
             Assert.Equal(0, afterLast.ActiveTrackersCount);
             Assert.Equal(4, afterLast.CurrentTier);
-            Assert.Equal(43200, afterLast.CrawlIntervalMinutes);
+            Assert.Equal(0, afterLast.CrawlIntervalMinutes);
+            Assert.Null(afterLast.NextCrawlAt);   // not crawled until someone tracks it again
             Assert.Null(afterLast.MaxTargetPrice);
         }
 
         [Fact]
-        public async Task Untrack_HighestTargetRemoved_CrawlsAgainNow()
+        public async Task Untrack_HighestTargetLeaves_MaxTargetGoesDown_AndChecksSlowDown()
         {
+            // Bug fixed: MaxTargetPrice used to only go up – the product stayed checked for a target nobody had any more
             var a = _db.AddUser("a@test.vn");
             var b = _db.AddUser("b@test.vn");
-            var product = _db.AddProduct("https://fake.vn/a-p1.html");
-            _db.Track(a, product, targetPrice: 900);
-            _db.Track(b, product, targetPrice: 100);
-            using (var ctx = _db.Fresh())
-            {
-                ctx.Product.Single().NextCrawlAt = DateTimeOffset.UtcNow.AddDays(1);
-                ctx.SaveChanges();
-            }
+            var product = _db.AddProduct("https://fake.vn/a-p1.html", price: 1000);
+            _db.Track(a, product, targetPrice: 1000); // reached → tier 0, every 30 minutes
+            _db.Track(b, product, targetPrice: 700);  // 30% below
+            var planned = DateTimeOffset.UtcNow.AddMinutes(20);
+            SetSchedule(product.ProductId, tier: 0, minutes: CrawlSchedule.TargetReachedMinutes, lastChecked: DateTimeOffset.UtcNow.AddMinutes(-10), next: planned);
 
             await _service.UntrackProductAsync(product.ProductId, "a@test.vn");
 
-            Assert.True(_db.Fresh().Product.Single().NextCrawlAt <= DateTimeOffset.UtcNow.AddMinutes(1));
+            var stored = _db.Fresh().Product.Single();
+            Assert.Equal(700m, stored.MaxTargetPrice);
+            Assert.Equal(3, stored.CurrentTier);
+            Assert.Equal(CrawlSchedule.FarMinutes, stored.CrawlIntervalMinutes);
+            Assert.True(stored.NextCrawlAt >= DateTimeOffset.UtcNow.AddHours(5), $"{stored.NextCrawlAt}"); // no longer in 20 minutes
+        }
+
+        [Fact]
+        public async Task Untrack_LastTarget_MaxTargetCleared_ProductWatchedWithoutTarget()
+        {
+            var a = _db.AddUser("a@test.vn");
+            var b = _db.AddUser("b@test.vn");
+            var product = _db.AddProduct("https://fake.vn/a-p1.html", price: 1000);
+            _db.Track(a, product, targetPrice: 500);
+            _db.Track(b, product);
+
+            await _service.UntrackProductAsync(product.ProductId, "a@test.vn");
+
+            var stored = _db.Fresh().Product.Single();
+            Assert.Null(stored.MaxTargetPrice);
+            Assert.Equal(2, stored.CurrentTier);
+        }
+
+        [Fact]
+        public async Task Untrack_NeverBringsAPlannedCheckForward()
+        {
+            // A retry already planned later than the new tier would want (e.g. after the platform blocked us) is kept
+            var a = _db.AddUser("a@test.vn");
+            var b = _db.AddUser("b@test.vn");
+            var product = _db.AddProduct("https://fake.vn/a-p1.html", price: 1000);
+            _db.Track(a, product, targetPrice: 990);
+            _db.Track(b, product, targetPrice: 980);
+            var planned = DateTimeOffset.UtcNow.AddHours(5);
+            SetSchedule(product.ProductId, tier: 1, minutes: 60, lastChecked: DateTimeOffset.UtcNow.AddHours(-2), next: planned);
+
+            await _service.UntrackProductAsync(product.ProductId, "a@test.vn");
+
+            var stored = _db.Fresh().Product.Single();
+            Assert.Equal(980m, stored.MaxTargetPrice);
+            Assert.InRange(stored.NextCrawlAt!.Value, planned.AddSeconds(-1), planned.AddSeconds(1));
         }
 
         private void SetCounter(Guid productId, int value)
         {
             using var ctx = _db.Fresh();
             ctx.Product.Single(p => p.ProductId == productId).ActiveTrackersCount = value;
+            ctx.SaveChanges();
+        }
+
+        private void SetSchedule(Guid productId, int tier, int minutes, DateTimeOffset? lastChecked, DateTimeOffset? next)
+        {
+            using var ctx = _db.Fresh();
+            var product = ctx.Product.Single(p => p.ProductId == productId);
+            product.CurrentTier = tier;
+            product.CrawlIntervalMinutes = minutes;
+            product.LastCheckedAt = lastChecked;
+            product.NextCrawlAt = next;
             ctx.SaveChanges();
         }
 

@@ -88,6 +88,7 @@ namespace ePriTrackerBackend.Extensions
 
             // Hangfire jobs (keep the interface names – Hangfire stores type names in the DB)
             services.AddScoped<IPriceCrawlerWorker, PriceCrawlerWorker>(); // "adaptive-price-crawler-job" – tier-based crawling
+            services.AddScoped<ISaleCrawlTrigger, SaleCrawlTrigger>();     // tracked products seen on a live sale → crawled in the next run
             services.AddScoped<IEventCacheService, EventCacheService>();
 
             // Admin page

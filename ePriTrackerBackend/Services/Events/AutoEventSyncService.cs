@@ -4,6 +4,7 @@ using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Models.Mappings;
 using ePriTrackerBackend.Repositories;
 using ePriTrackerBackend.Scraping.Abstractions;
+using ePriTrackerBackend.Services.PriceCronJob;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace ePriTrackerBackend.Services.Events
@@ -45,6 +46,7 @@ namespace ePriTrackerBackend.Services.Events
         private readonly ILogger<AutoEventSyncService> _logger;
         private readonly IScraperMetrics _metrics;
         private readonly IAutoEventSyncStatusStore _status;
+        private readonly ISaleCrawlTrigger _saleTrigger;
 
         public AutoEventSyncService(
             IEnumerable<IAutoEventSource> sources,
@@ -54,10 +56,12 @@ namespace ePriTrackerBackend.Services.Events
             ILogger<AutoEventSyncService> logger,
             TimeProvider timeProvider = null,
             IScraperMetrics metrics = null,
-            IAutoEventSyncStatusStore status = null)
+            IAutoEventSyncStatusStore status = null,
+            ISaleCrawlTrigger saleTrigger = null)
         {
             _metrics = metrics ?? NullScraperMetrics.Instance;
             _status = status ?? new AutoEventSyncStatusStore();
+            _saleTrigger = saleTrigger;
             _sources = sources ?? throw new ArgumentNullException(nameof(sources));
             _events = events ?? throw new ArgumentNullException(nameof(events));
             _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
@@ -199,7 +203,25 @@ namespace ePriTrackerBackend.Services.Events
 
             _logger.LogInformation("✅ {Platform} event sync: {Published} events visible, {Removed} events deleted.",
                 platform, published, removed.Count);
+
+            await CheckTrackedProductsOnSaleAsync(platform, toCache.SelectMany(e =>
+                e.Products.Select(p => new SaleListing(e.EventId, e.EndsAt, p.ProductLink, p.LatestPrice))));
             return (published, removed.Count);
+        }
+
+        /// <summary>Tracked products listed in a running sale below their stored price → checked by the price job's next run.</summary>
+        private async Task CheckTrackedProductsOnSaleAsync(string platform, IEnumerable<SaleListing> listings)
+        {
+            if (_saleTrigger == null) return;
+            try
+            {
+                await _saleTrigger.CheckListedProductsAsync(listings);
+            }
+            catch (Exception ex)
+            {
+                // The events are already saved – a failed sale check only means those products wait for their normal schedule
+                _logger.LogWarning(ex, "⚠️ Could not check tracked products on {Platform} sales.", platform);
+            }
         }
 
         // Valid price and link; the original price (if any) must not be lower than the selling price

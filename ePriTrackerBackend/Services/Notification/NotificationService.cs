@@ -12,6 +12,12 @@ namespace ePriTrackerBackend.Services.Notification
         Task ProcessPriceDropNotificationsAsync(Product product, decimal newPrice);
 
         /// <summary>
+        /// The price went up: users whose target it is now above are alerted again the next time it comes back to their target
+        /// (see <see cref="ProcessPriceDropNotificationsAsync"/>). Changes the shared DbContext – the caller saves.
+        /// </summary>
+        Task RearmTargetAlertsAsync(Product product, decimal newPrice);
+
+        /// <summary>
         /// A product was just flagged "gone from the platform": every user tracking it gets 1 notification + 1 email.
         /// Added to the shared DbContext – the caller saves with IUnitOfWork and then calls <see cref="PublishPendingAsync"/>.
         /// </summary>
@@ -61,6 +67,26 @@ namespace ePriTrackerBackend.Services.Notification
             _publisher = publisher ?? NullNotificationPublisher.Instance;
         }
 
+        /// <summary>
+        /// A user alerted at a price is alerted again for the same or a higher price only after this long, even when the price went
+        /// above their target and came back in between.
+        /// </summary>
+        public static readonly TimeSpan SamePriceAlertCooldown = TimeSpan.FromHours(24);
+
+        public async Task RearmTargetAlertsAsync(Product product, decimal newPrice)
+        {
+            if (newPrice <= 0) return;
+
+            var alerted = await _dbContext.Item
+                .Where(i => i.ProductId == product.ProductId && i.IsTargetNotified && i.TargetPrice != null)
+                .ToListAsync();
+
+            // Compared here, not in SQL (decimal comparisons are not supported by every provider, e.g. SQLite in tests).
+            // LastNotifiedPrice/At are kept: they limit alerts for a price flapping around the target.
+            foreach (var item in alerted.Where(i => newPrice > i.TargetPrice.Value))
+                item.IsTargetNotified = false;
+        }
+
         public async Task ProcessPriceDropNotificationsAsync(Product product, decimal newPrice)
         {
             var dbContext = _dbContext;
@@ -82,8 +108,17 @@ namespace ePriTrackerBackend.Services.Notification
 
             foreach (var item in eligibleItems)
             {
-                // ANTI-SPAM: skip if already notified and the price has not dropped further
+                // ANTI-SPAM: already alerted while the price stayed at or below the target, and it has not dropped further
                 if (item.IsTargetNotified && item.LastNotifiedPrice.HasValue && newPrice >= item.LastNotifiedPrice.Value)
+                {
+                    continue;
+                }
+
+                // Back at the target after rising above it (RearmTargetAlertsAsync) → alerted again, but at most once per
+                // SamePriceAlertCooldown for the same or a higher price than the last alert (a price flapping around the target,
+                // e.g. sellers taking turns on Tiki). A lower price than the last alert always alerts.
+                if (!item.IsTargetNotified && item.LastNotifiedAt is { } lastAlert && now - lastAlert < SamePriceAlertCooldown
+                    && item.LastNotifiedPrice is { } lastPrice && newPrice >= lastPrice)
                 {
                     continue;
                 }

@@ -5,6 +5,7 @@ using ePriTrackerBackend.Models.Entities;
 using ePriTrackerBackend.Repositories;
 using ePriTrackerBackend.Scraping.Abstractions;
 using ePriTrackerBackend.Scraping.Core;
+using ePriTrackerBackend.Services.PriceCronJob;
 using ePriTrackerBackend.Services.Suggestions;
 
 namespace ePriTrackerBackend.Services.Products
@@ -134,7 +135,7 @@ namespace ePriTrackerBackend.Services.Products
             });
             if (!added) return product.ProductId; // double click: the other request saved the tracking row a moment earlier
 
-            await AfterTrackerAddedAsync(product.ProductId, targetPrice);
+            await AfterTrackerAddedAsync(product.ProductId);
             await LinkToCampaignEventAsync(productLink, product.ProductId);
             return product.ProductId;
         }
@@ -200,14 +201,46 @@ namespace ePriTrackerBackend.Services.Products
         }
 
         /// <summary>
-        /// Counter + crawl schedule after a tracking row was saved – each step one UPDATE statement, so users adding the same
-        /// product at the same moment cannot overwrite each other (see <see cref="IProductRepository.RecountTrackersAsync"/>).
+        /// Counter, highest target and crawl schedule after a tracking row was saved – each step one UPDATE statement, so users adding
+        /// the same product at the same moment cannot overwrite each other (see <see cref="IProductRepository.RecountTrackersAsync"/>).
         /// </summary>
-        private async Task AfterTrackerAddedAsync(Guid productId, decimal? targetPrice)
+        private async Task AfterTrackerAddedAsync(Guid productId)
         {
             await _products.RecountTrackersAsync(productId);
-            await _products.ActivateCrawlingAsync(productId, GetNowVn()); // Vietnam time; no-op when already scheduled
-            if (targetPrice.HasValue) await _products.RaiseMaxTargetPriceAsync(productId, targetPrice.Value);
+            await _products.RefreshMaxTargetPriceAsync(productId);
+            await RescheduleAsync(productId, trackerAdded: true);
+        }
+
+        /// <summary>
+        /// Applies the tier the product has now that its trackers changed, without waiting for its next crawl:
+        /// planned = last successful check + the new interval (now when that time has passed).
+        /// A new tracker that made the product more urgent (shorter interval) can only move the next crawl EARLIER – e.g. a target set
+        /// close to the price of a product checked twice a day is checked within the hour, not 12 hours later. A removed tracker that
+        /// made it less urgent can only move it LATER, so a check or retry already planned is never pulled forward. Otherwise the
+        /// planned time is kept as it is (no reshuffling each time someone adds or removes the product). A product just scraped while
+        /// being added is not crawled again right away; one nobody tracked for days is crawled in the next run.
+        /// </summary>
+        private async Task RescheduleAsync(Guid productId, bool trackerAdded)
+        {
+            var product = await _products.FindByIdAsync(productId); // read-only: the values the UPDATE statements above just wrote
+            if (product == null || product.IsDelisted || product.ActiveTrackersCount <= 0) return;
+
+            var now = GetNowVn(); // Vietnam time
+            var (tier, interval) = CrawlSchedule.For(product, now);
+            var planned = product.LastCheckedAt is { } lastChecked
+                ? CrawlSchedule.PlanNext(CrawlSchedule.ToVietnamTime(lastChecked), interval)
+                : now;
+            if (planned < now) planned = now;
+
+            var current = product.NextCrawlAt;
+            int previousInterval = product.CurrentTier == CrawlSchedule.UntrackedTier ? int.MaxValue : product.CrawlIntervalMinutes;
+            DateTimeOffset next;
+            if (current == null) next = planned;
+            else if (trackerAdded && interval < previousInterval) next = planned < current ? planned : current.Value;
+            else if (!trackerAdded && interval > previousInterval) next = planned > current ? planned : current.Value;
+            else next = current.Value;
+
+            await _products.SetScheduleAsync(productId, tier, interval, next);
         }
 
         public async Task<TrackDealResult> TrackDealAsync(Guid userId, TrackDealDto deal)
@@ -251,7 +284,7 @@ namespace ePriTrackerBackend.Services.Products
             });
             if (!added) return TrackDealResult.AlreadyTracking;
 
-            await AfterTrackerAddedAsync(product.ProductId, targetPrice: null);
+            await AfterTrackerAddedAsync(product.ProductId);
             return TrackDealResult.Added;
         }
 
@@ -266,16 +299,16 @@ namespace ePriTrackerBackend.Services.Products
             _trackedItems.Remove(item);
             await _unitOfWork.SaveChangesAsync();
 
-            // Counter and schedule in single UPDATE statements (see AfterTrackerAddedAsync)
-            var nowVn = GetNowVn(); // Vietnam time
+            // Counter, highest target and schedule in single UPDATE statements (see AfterTrackerAddedAsync)
             int remaining = await _products.RecountTrackersAsync(productId);
             if (remaining == 0)
             {
-                await _products.DeactivateIfUntrackedAsync(productId, nowVn);
+                await _products.StopCrawlingIfUntrackedAsync(productId); // nobody needs its price any more: tier 4, not crawled
             }
-            else if (item.TargetPrice.HasValue)
+            else
             {
-                await _products.CrawlNowIfMaxTargetAsync(productId, item.TargetPrice.Value, nowVn);
+                await _products.RefreshMaxTargetPriceAsync(productId); // the highest target may have just left
+                await RescheduleAsync(productId, trackerAdded: false);
             }
 
             return true;
@@ -437,9 +470,9 @@ namespace ePriTrackerBackend.Services.Products
                 LatestPrice = deal.CurrentPrice,
                 AddedAt = nowVn.DateTime, // Vietnam time
                 LastUpdatedAt = nowVn,    // Vietnam time
-                NextCrawlAt = nowVn,      // Vietnam time
+                NextCrawlAt = nowVn,      // Vietnam time – not read from the platform yet: crawled in the next run
                 CurrentTier = 3,
-                CrawlIntervalMinutes = 1440
+                CrawlIntervalMinutes = CrawlSchedule.FarMinutes
             };
         }
 
@@ -512,8 +545,8 @@ namespace ePriTrackerBackend.Services.Products
 
                 ActiveTrackersCount = 0,
                 CurrentTier = 3,
-                CrawlIntervalMinutes = 1440,
-                NextCrawlAt = null
+                CrawlIntervalMinutes = CrawlSchedule.FarMinutes,
+                NextCrawlAt = null        // scheduled from its tier once the tracking row is saved (RescheduleAsync)
             };
         }
 

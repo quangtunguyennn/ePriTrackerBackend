@@ -60,6 +60,10 @@ namespace ePriTrackerBackend.Tests
             Assert.IsType<PriceCrawlerWorker>(sp.GetRequiredService<IPriceCrawlerWorker>());
             Assert.IsType<EventCacheService>(sp.GetRequiredService<IEventCacheService>());
             Assert.IsType<AutoEventSyncService>(sp.GetRequiredService<IAutoEventSyncService>());
+            // Both event jobs get the sale check (optional constructor parameter – a missing registration would silently skip it)
+            Assert.IsType<SaleCrawlTrigger>(sp.GetRequiredService<ISaleCrawlTrigger>());
+            Assert.NotNull(PrivateField<ISaleCrawlTrigger>(sp.GetRequiredService<IAutoEventSyncService>(), "_saleTrigger"));
+            Assert.NotNull(PrivateField<ISaleCrawlTrigger>(sp.GetRequiredService<IEventService>(), "_saleTrigger"));
 
             // Events: Tiki managed by the Admin; CellphoneS, HACOM and GearVN auto-published
             Assert.Equal(TikiScraper.PlatformName, sp.GetRequiredService<IEventScraper>().Platform);
@@ -84,6 +88,9 @@ namespace ePriTrackerBackend.Tests
             Assert.IsAssignableFrom<IBatchPriceScraper>(cps);
             Assert.IsType<CellphoneSApi>(sp.GetRequiredService<ICellphoneSApi>());
         }
+
+        private static T? PrivateField<T>(object instance, string name) where T : class
+            => instance.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(instance) as T;
 
         [Fact]
         public void HangfireJobInterfaces_KeepNamespace()
