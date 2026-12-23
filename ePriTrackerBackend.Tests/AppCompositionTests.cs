@@ -9,11 +9,14 @@ using ePriTrackerBackend.Scraping.Gearvn;
 using ePriTrackerBackend.Scraping.Tiki;
 using ePriTrackerBackend.Services;
 using ePriTrackerBackend.Services.Events;
+using ePriTrackerBackend.Services.Monitoring;
 using ePriTrackerBackend.Services.PriceCronJob;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace ePriTrackerBackend.Tests
 {
@@ -44,7 +47,8 @@ namespace ePriTrackerBackend.Tests
                 .AddDbContext<ePriTrackerContext>(o => o.UseSqlite(connection))
                 .AddScraping()
                 .AddRepositories()
-                .AddApplicationServices();
+                .AddApplicationServices()
+                .AddGoldenSignals(configuration);
 
             await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
             using var scope = provider.CreateScope();
@@ -87,6 +91,11 @@ namespace ePriTrackerBackend.Tests
                 resolver.SearchablePlatforms.Select(p => p.Platform));
             Assert.IsAssignableFrom<IBatchPriceScraper>(cps);
             Assert.IsType<CellphoneSApi>(sp.GetRequiredService<ICellphoneSApi>());
+
+            // Golden Signals tab: the in-memory metrics, the saturation sampler and the request-timing middleware
+            Assert.IsType<GoldenSignalsService>(sp.GetRequiredService<IGoldenSignalsService>());
+            Assert.Single(sp.GetServices<IHostedService>().OfType<SaturationSampler>());
+            Assert.NotNull(ActivatorUtilities.CreateInstance<RequestMetricsMiddleware>(sp, (RequestDelegate)(_ => Task.CompletedTask)));
         }
 
         private static T? PrivateField<T>(object instance, string name) where T : class

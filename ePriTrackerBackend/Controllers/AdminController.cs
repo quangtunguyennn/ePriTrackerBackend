@@ -1,4 +1,5 @@
 using ePriTrackerBackend.Services.Admin;
+using ePriTrackerBackend.Services.Monitoring;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -60,5 +61,10 @@ namespace ePriTrackerBackend.Controllers
         [HttpGet("monitoring")]
         public async Task<IActionResult> GetMonitoring(CancellationToken cancellationToken)
             => Ok(await _monitoring.GetMonitoringAsync(cancellationToken));
+
+        // GET /api/admin/monitoring/golden-signals – latency, traffic, errors and saturation of the last 60 minutes (in memory, no database query)
+        [HttpGet("monitoring/golden-signals")]
+        public IActionResult GetGoldenSignals([FromServices] IGoldenSignalsService goldenSignals)
+            => Ok(goldenSignals.GetSnapshot());
     }
 }

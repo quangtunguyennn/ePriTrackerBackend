@@ -35,6 +35,12 @@ namespace ePriTrackerBackend.Repositories
 
         /// <summary>Price history of the given products (time filtering happens above – SQLite cannot compare DateTimeOffset).</summary>
         Task<List<AdminPricePoint>> GetPriceHistoryAsync(IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Next check time of every product the crawler visits (tracked, scheduled, still listed by the store) – the same set as
+        /// the crawler's due query. Only that one column is read; the caller counts due / late in memory (SQLite cannot compare DateTimeOffset).
+        /// </summary>
+        Task<List<DateTimeOffset>> GetCrawlScheduleAsync(CancellationToken cancellationToken = default);
     }
 
     public sealed class AdminPricePoint
@@ -90,5 +96,11 @@ namespace ePriTrackerBackend.Repositories
                 .Select(h => new AdminPricePoint { ProductId = h.ProductId, Price = h.Price, CheckedAt = h.CheckedAt })
                 .ToListAsync(cancellationToken);
         }
+
+        public Task<List<DateTimeOffset>> GetCrawlScheduleAsync(CancellationToken cancellationToken = default)
+            => _context.Product.AsNoTracking()
+                .Where(p => p.ActiveTrackersCount > 0 && p.NextCrawlAt != null && !p.IsDelisted)
+                .Select(p => p.NextCrawlAt.Value)
+                .ToListAsync(cancellationToken);
     }
 }

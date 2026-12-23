@@ -85,6 +85,7 @@ builder.Services.AddScraping();             // Telemetry, e-commerce platforms (
 builder.Services.AddLoadTestPlatform(builder.Configuration); // fake store for k6 – only when "LoadTest:FakePlatform" = true (off by default)
 builder.Services.AddRepositories();         // Database access
 builder.Services.AddApplicationServices();  // Business logic, notifications + Hangfire job entry points
+builder.Services.AddGoldenSignals(builder.Configuration); // Admin "Golden Signals" tab: latency, traffic, errors, saturation of the last hour (in memory)
 // Localization: the "message" returned to the FE is translated by Accept-Language (en by default, vi) – translations in Resources/SharedMessages.vi.resx
 builder.Services.AddLocalization(options => options.ResourcesPath = "Resources");
 builder.Services.AddControllers(options => options.Filters.Add<LocalizeMessageFilter>());
@@ -150,6 +151,8 @@ var app = builder.Build();
 // ==========================================
 // 6. PIPELINE & MIDDLEWARE
 // ==========================================
+app.UseGoldenSignals(); // first, so each request's measured time covers all the middleware below
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
